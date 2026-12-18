@@ -1,14 +1,14 @@
 # Fanak 변환기 (Fanak) 개발 문서
 
-탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF를 변환하거나 이미지를 자르고 DPI를 바꾸거나 문서를 Markdown으로 바꾸는 Windows 앱입니다.
+탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, PDF 병합, 이미지 자르기, DPI 변경, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
 
 **[최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** zip을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-현재 버전은 **261103 ver 1.0**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
+현재 버전은 **261218 ver 1.1**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 
 ## 빌드
 
-Windows에 포함된 C# 컴파일러를 쓰므로 따로 설치할 것이 없습니다. 결과는 `dist/Fanak`에 만들어지며, 이 폴더만 배포하면 됩니다.
+Windows에 포함된 C# 컴파일러를 쓰므로 따로 설치할 것이 없습니다. 첫 빌드에서 PDF 병합 엔진인 QPDF의 공식 Windows 배포본을 내려받고 SHA256 체크섬을 확인합니다. 결과는 `dist/Fanak`에 만들어지며, 이 폴더 전체를 배포하면 됩니다.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File build.ps1
@@ -24,6 +24,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - `src/Settings.cs`: 설정 저장, 자동 실행, 호출 키 이름을 맡습니다.
 - `src/Theme.cs`: 모든 창이 함께 쓰는 스타일입니다.
 - `src/Converter.cs`: 지원 형식 판단, 변환, DPI 확인, JPG DPI 수정을 맡습니다. 이미지는 WIC, PDF 읽기는 Windows.Data.Pdf를 쓰고, PDF 쓰기는 직접 구현했습니다.
+- `src/PdfMergeWindow.cs`: 드래그 또는 위·아래 버튼으로 PDF 병합 순서를 지정하는 창입니다.
+- `src/PdfMerger.cs`: 배포본에 들어 있는 [QPDF](https://github.com/qpdf/qpdf)를 실행해 PDF 페이지를 병합합니다.
 - `src/Markdown.cs`: MD 변환의 입구와 공통 출력(서식, 표, 각주, 그림 폴더)입니다.
 - `src/OfficeReaders.cs`: `.docx`, `.pptx`, `.xlsx`, `.hwpx`를 읽습니다. 모두 XML을 담은 zip이라 해당 프로그램이 필요 없습니다.
 - `src/HwpReader.cs`: 나머지 한글 형식을 읽습니다. 확장자가 아니라 파일 첫 바이트로 HWP 5.0(`.hwp`, `.hwt`), HWP 3.x, HWPML(`.hml`, `.hwpml`), zip(`.hwpx`, `.hwtx`, `.owpml`)을 가립니다.
@@ -57,6 +59,12 @@ Fanak.exe --convert PNG --dpi 300 --resample --crop 0,0,100,100 파일
 ```
 
 `--dpi`, `--resample`, `--crop`은 선택 사항이고, 형식 자리에 `ORIGINAL`을 쓰면 원본 형식을 유지합니다. 문서를 Markdown으로 바꿀 때는 형식 자리에 `MD`를 씁니다. 실행 중인 앱은 `Fanak.exe --quit`로 끌 수 있습니다.
+
+PDF 병합은 지정한 파일 순서대로 실행합니다.
+
+```bash
+Fanak.exe --convert MERGE 01.pdf 02.pdf
+```
 
 ## 알려진 제한
 

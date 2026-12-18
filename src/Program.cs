@@ -292,6 +292,10 @@ namespace Fanak
             {
                 OpenCrop(files[0]);
             }
+            else if (format == Converter.MergeAction)
+            {
+                new PdfMergeWindow(files, Submit).Show();
+            }
             else
             {
                 Submit(new ConvertRequest { Files = files, Format = format, PdfDpi = _settings.DefaultDpi });
@@ -300,7 +304,8 @@ namespace Fanak
 
         private void Submit(ConvertRequest request)
         {
-            string title = request.Format == Converter.KeepFormat ? "저장 중" : request.Format + "로 변환 중";
+            string title = request.Format == Converter.KeepFormat ? "저장 중" :
+                request.Format == Converter.MergeAction ? "PDF 병합 중" : request.Format + "로 변환 중";
             if (_pending == 0)
             {
                 _cancel.Dispose();
@@ -391,6 +396,7 @@ namespace Fanak
             _hideTimer.Stop();
             _tray.Visible = false;
             _tray.Dispose();
+            _cancel.Cancel();
             _queue.Stop();
             Log.Write("앱 종료");
         }

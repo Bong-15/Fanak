@@ -39,4 +39,5 @@ $icon = Join-Path $root 'src\Fanak.ico'
 if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)" }
 
 Copy-Item -Path (Join-Path $root 'package\*') -Destination $out -Force
+& (Join-Path $root 'tools\BundleQpdf.ps1') -Destination (Join-Path $out 'qpdf')
 Write-Output "Built: $out"

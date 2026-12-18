@@ -37,11 +37,12 @@ namespace Fanak
         public Action<string, int, int> FileStarted;
     }
 
-    // Everything here uses components that ship with Windows: WIC for images, Windows.Data.Pdf for reading PDFs.
+    // WIC handles images, Windows.Data.Pdf reads pages, and QPDF merges PDF files.
     internal static class Converter
     {
         public const string CropAction = "CROP";
         public const string DpiAction = "DPI";
+        public const string MergeAction = "MERGE";
         public const string KeepFormat = "ORIGINAL";
         public const int MinDpi = 1;
         public const int MaxDpi = 2400;
@@ -101,6 +102,7 @@ namespace Fanak
         public static string Label(string action)
         {
             if (action == CropAction) return "자르기";
+            if (action == MergeAction) return "PDF 병합";
             return action;
         }
 
@@ -143,6 +145,8 @@ namespace Fanak
             else
             {
                 plan.Formats.Remove(CropAction);
+                if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
+                    plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), MergeAction);
             }
             return plan;
         }
@@ -171,6 +175,22 @@ namespace Fanak
             string format = request.Format.ToUpperInvariant();
             if (request.Dpi.HasValue && (request.Dpi < MinDpi || request.Dpi > MaxDpi))
                 throw new ArgumentOutOfRangeException("Dpi", "DPI는 " + MinDpi + "~" + MaxDpi + " 사이여야 합니다.");
+
+            if (format == MergeAction)
+            {
+                try
+                {
+                    request.Cancel.ThrowIfCancellationRequested();
+                    if (request.FileStarted != null) request.FileStarted(request.Files[0], 1, 1);
+                    outputs.Add(PdfMerger.Merge(request.Files, request.Cancel));
+                }
+                catch (Exception ex)
+                {
+                    if (request.Cancel.IsCancellationRequested) Log.Write("PDF 병합 취소");
+                    else onFailure(request.Files.FirstOrDefault() ?? "PDF 병합", ex);
+                }
+                return outputs;
+            }
 
             if (format == "PDF" && request.Files.All(f => KindOf(f) == FileKind.Image))
             {
