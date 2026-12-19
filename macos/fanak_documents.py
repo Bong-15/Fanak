@@ -166,7 +166,15 @@ def text_markdown(source):
         elif extension in {".html", ".htm"}:
             text = markdownify(str(clean_html(source, output)), heading_style="ATX")
         elif extension == ".rtf":
-            text = rtf_to_text(source.read_bytes().decode("latin-1"))
+            if libreoffice_executable() is not None:
+                try:
+                    with tempfile.TemporaryDirectory(prefix="fanak-rtf-") as folder:
+                        converted = office_convert_file(source, "html", Path(folder))
+                        text = markdownify(str(clean_html(converted, output)), heading_style="ATX")
+                except (RuntimeError, subprocess.SubprocessError):
+                    text = rtf_to_text(source.read_bytes().decode("latin-1"))
+            else:
+                text = rtf_to_text(source.read_bytes().decode("latin-1"))
         else:
             text = decode_text(source.read_bytes())
         return output.save(text)
@@ -197,12 +205,12 @@ def pdf_markdown(source, language=""):
                             x = (obj["x0"] + obj["x1"]) / 2
                             y = (obj["top"] + obj["bottom"]) / 2
                             return not any(a <= x <= c and b <= y <= d for a, b, c, d in (table.bbox for table in tables))
-                        body = page.filter(outside_table).extract_text() or ""
-                        if body.strip():
-                            blocks.append(body.strip())
-                        blocks.extend(markdown_table(table.extract()) for table in tables)
+                        body = page.filter(outside_table)
+                        entries = pdf_text_blocks(body)
+                        entries.extend((table.bbox[1], markdown_table(table.extract())) for table in tables)
+                        blocks.extend(content for _, content in sorted(entries))
                     else:
-                        blocks.append(text.strip())
+                        blocks.extend(content for _, content in pdf_text_blocks(page))
                     try:
                         for picture in reader.pages[index - 1].images:
                             ext = Path(picture.name).suffix.lower().lstrip(".") or "png"
@@ -229,6 +237,45 @@ def pdf_markdown(source, language=""):
     except BaseException:
         output.cleanup()
         raise
+
+
+def pdf_text_blocks(page):
+    """Restore headings and paragraphs from text positions and relative font sizes."""
+    import statistics
+
+    lines = page.extract_text_lines(return_chars=True)
+    if not lines:
+        return []
+    sizes = [float(char.get("size", 10)) for line in lines for char in line.get("chars", []) if not char.get("text", "").isspace()]
+    typical = statistics.median(sizes) if sizes else 10.
+    result = []
+    current = []
+    top = 0.
+    last_bottom = None
+
+    def flush():
+        if current:
+            result.append((top, "\n".join(current)))
+            current.clear()
+
+    for line in lines:
+        content = line["text"].strip()
+        if not content:
+            continue
+        line_sizes = [float(char.get("size", typical)) for char in line.get("chars", [])]
+        size = statistics.median(line_sizes) if line_sizes else typical
+        heading = size >= typical * 1.3 and len(content) < 130
+        if heading or (last_bottom is not None and line["top"] - last_bottom > typical * .75):
+            flush()
+        if heading:
+            result.append((line["top"], ("# " if size >= typical * 1.65 else "## ") + content))
+        else:
+            if not current:
+                top = line["top"]
+            current.append(content)
+        last_bottom = line["bottom"]
+    flush()
+    return result
 
 
 def to_markdown(source, language=""):

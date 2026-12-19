@@ -406,10 +406,13 @@ class CropDialog(OptionsDialog):
 class ImageMergeDialog(OptionsDialog):
     def __init__(self, parent, paths, dpi):
         super().__init__(parent, "이미지 병합", "이미지 순서를 드래그하고 배치와 간격을 지정하세요.")
-        self.images = {str(path): core.load_image(path) for path in paths}
+        self.sizes = {str(path): core.image_dimensions(path) for path in paths}
+        self.images = {}
         self.list = ReorderList()
         for path in paths:
-            image = self.images[str(path)].copy()
+            image = core.load_image(path)
+            image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+            self.images[str(path)] = image.copy()
             image.thumbnail((72, 64))
             self.list.append(path.name, str(path), QIcon(image_pixmap(image)))
         self.canvas = Canvas()
@@ -452,10 +455,10 @@ class ImageMergeDialog(OptionsDialog):
         self.columns.setEnabled(options["layout"] == "Grid")
         self.transparent.setEnabled(options["format"] != "JPG")
         try:
-            images = [self.images[path] for path in self.list.values()]
-            size, _ = core.merge_layout([image.size for image in images], options["layout"], options["columns"], options["gap"])
+            ordered = self.list.values()
+            size, _ = core.merge_layout([self.sizes[path] for path in ordered], options["layout"], options["columns"], options["gap"])
             scale = min(1., 1000 / max(size))
-            previews = [core.resized(image, (max(1, round(image.width * scale)), max(1, round(image.height * scale)))) for image in images]
+            previews = [core.resized(self.images[path], (max(1, round(self.sizes[path][0] * scale)), max(1, round(self.sizes[path][1] * scale)))) for path in ordered]
             preview = core.merged_image(previews, options["layout"], options["columns"], round(options["gap"] * scale), options["dpi"], options["transparent"], options["labels"])
             self.canvas.set_image(preview)
             self.size_label.setText(f"결과 {size[0]:,} × {size[1]:,} px")
@@ -1336,10 +1339,12 @@ class FanakApplication(QApplication):
         if event.type() == QEvent.Type.FileOpen:
             filename = event.file()
             if filename:
-                if self.window is not None:
+                if getattr(self, "window", None) is not None:
                     self.window.add_files([filename])
                     self.window.show_at_cursor()
                 else:
+                    if not hasattr(self, "pending"):
+                        self.pending = []
                     self.pending.append(filename)
                 return True
         return super().event(event)

@@ -1,6 +1,6 @@
 # Fanak macOS 1.5
 
-Mac용 Fanak입니다. Apple Silicon과 Intel Mac에서 각각 해당 CPU용 ZIP을 사용하세요. macOS 15에서 빌드와 검증을 진행합니다.
+Mac용 Fanak입니다. Apple Silicon과 Intel Mac에서 각각 해당 CPU용 ZIP을 사용하세요. macOS 15 이상을 대상으로 빌드합니다.
 
 ## 설치 및 사용
 

@@ -108,6 +108,13 @@ def load_image(path: Path) -> Image.Image:
         return image
 
 
+def image_dimensions(path: Path):
+    with Image.open(path) as image:
+        size = image.size[::-1] if image.getexif().get(274, 1) in (5, 6, 7, 8) else image.size
+        dimensions(*size)
+        return size
+
+
 def original_format(source: Path) -> str:
     extension = source.suffix.lower()
     if extension in {".jpg", ".jpeg", ".jfif"}:
@@ -296,12 +303,14 @@ def merge_layout(sizes, layout="Horizontal", columns=2, gap=10):
     return (width, height), positions
 
 
-def merged_image(images, layout="Horizontal", columns=2, gap=10, dpi=300, transparent=False, labels=False):
+def compose_merge(images, sizes, layout="Horizontal", columns=2, gap=10, dpi=300, transparent=False, labels=False):
     if not 1 <= dpi <= 2400:
         raise ValueError("DPI는 1~2400 사이이어야 합니다.")
-    size, positions = merge_layout([image.size for image in images], layout, columns, gap)
+    size, positions = merge_layout(sizes, layout, columns, gap)
     canvas = Image.new("RGBA", size, (0, 0, 0, 0) if transparent else "white")
     for index, (image, (x, y)) in enumerate(zip(images, positions)):
+        if image.size != sizes[index]:
+            raise ValueError("병합하는 동안 이미지 크기가 바뀌었습니다.")
         canvas.alpha_composite(image, (x, y))
         if labels:
             font_size = max(10, min(48, round(min(image.size) * .11)))
@@ -312,9 +321,13 @@ def merged_image(images, layout="Horizontal", columns=2, gap=10, dpi=300, transp
     return canvas
 
 
+def merged_image(images, layout="Horizontal", columns=2, gap=10, dpi=300, transparent=False, labels=False):
+    return compose_merge(images, [image.size for image in images], layout, columns, gap, dpi, transparent, labels)
+
+
 def image_merge(paths, layout="Horizontal", columns=2, gap=10, dpi=300, transparent=False, labels=False, format="PNG"):
-    images = [load_image(Path(path)) for path in paths]
-    image = merged_image(images, layout, columns, gap, dpi, transparent, labels)
+    sizes = [image_dimensions(Path(path)) for path in paths]
+    image = compose_merge((load_image(Path(path)) for path in paths), sizes, layout, columns, gap, dpi, transparent, labels)
     return write_new(Path(paths[0]), "_이미지병합", IMAGE_FORMATS[format], encode_image(image, format))
 
 
