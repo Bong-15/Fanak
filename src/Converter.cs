@@ -33,16 +33,25 @@ namespace Fanak
         public int? PdfDpi;
         public bool Resample;
         public Int32Rect? Crop;
+        public PdfPageEdit[] PdfPages;
+        public bool ExtractPages;
+        public PdfCompression Compression;
+        public long CompressionBefore;
+        public long CompressionAfter;
+        public int SignatureThreshold = 220;
         public CancellationToken Cancel;
         public Action<string, int, int> FileStarted;
     }
 
-    // WIC handles images, Windows.Data.Pdf reads pages, and QPDF merges PDF files.
+    // WIC handles images, Windows.Data.Pdf reads pages, and QPDF processes PDF files.
     internal static class Converter
     {
         public const string CropAction = "CROP";
         public const string DpiAction = "DPI";
         public const string MergeAction = "MERGE";
+        public const string PageEditAction = "PDFEDIT";
+        public const string CompressAction = "COMPRESS";
+        public const string SignatureAction = "SIGNATURE";
         public const string KeepFormat = "ORIGINAL";
         public const int MinDpi = 1;
         public const int MaxDpi = 2400;
@@ -103,6 +112,9 @@ namespace Fanak
         {
             if (action == CropAction) return "자르기";
             if (action == MergeAction) return "PDF 병합";
+            if (action == PageEditAction) return "페이지 편집";
+            if (action == CompressAction) return "PDF 압축";
+            if (action == SignatureAction) return "서명 추출";
             return action;
         }
 
@@ -141,6 +153,8 @@ namespace Fanak
             {
                 string own = NormalizeFormat(Ext(files[0]));
                 plan.Formats.RemoveAll(f => f == own);
+                if (kinds[0] == FileKind.Pdf) plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PageEditAction);
+                if (kinds[0] == FileKind.Image) plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), SignatureAction);
             }
             else
             {
@@ -148,6 +162,8 @@ namespace Fanak
                 if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
                     plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), MergeAction);
             }
+            if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
+                plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), CompressAction);
             return plan;
         }
 
@@ -182,13 +198,19 @@ namespace Fanak
                 {
                     request.Cancel.ThrowIfCancellationRequested();
                     if (request.FileStarted != null) request.FileStarted(request.Files[0], 1, 1);
-                    outputs.Add(PdfMerger.Merge(request.Files, request.Cancel));
+                    outputs.Add(PdfOperations.Merge(request.Files, request.Cancel));
                 }
                 catch (Exception ex)
                 {
                     if (request.Cancel.IsCancellationRequested) Log.Write("PDF 병합 취소");
                     else onFailure(request.Files.FirstOrDefault() ?? "PDF 병합", ex);
                 }
+                return outputs;
+            }
+
+            if (format == PageEditAction && request.Files.Length != 1)
+            {
+                onFailure(request.Files.FirstOrDefault() ?? "PDF 페이지 편집", new ArgumentException("PDF 한 개를 선택해 주세요."));
                 return outputs;
             }
 
@@ -215,7 +237,25 @@ namespace Fanak
                     if (!File.Exists(file)) throw new FileNotFoundException("파일을 찾을 수 없습니다.", file);
                     FileKind kind = KindOf(file);
                     if (kind == FileKind.Unknown) throw new NotSupportedException("지원하지 않는 파일 형식입니다.");
-                    if (format == "MD")
+                    if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
+                    else if (format == CompressAction)
+                    {
+                        long before = new FileInfo(file).Length;
+                        string output = PdfOperations.Compress(file, request.Compression, request.Cancel);
+                        outputs.Add(output);
+                        request.CompressionBefore += before;
+                        request.CompressionAfter += new FileInfo(output).Length;
+                    }
+                    else if (format == SignatureAction)
+                    {
+                        if (kind != FileKind.Image) throw new NotSupportedException("이미지 파일만 사용할 수 있습니다.");
+                        BitmapSource signature = SignatureImage.RemoveBackground(LoadUpright(file), request.SignatureThreshold, request.Cancel);
+                        string output = UniquePath(file, "_서명", "png");
+                        request.Cancel.ThrowIfCancellationRequested();
+                        WriteImage(signature, output, "PNG");
+                        outputs.Add(output);
+                    }
+                    else if (format == "MD")
                     {
                         if (kind == FileKind.Image) throw new NotSupportedException("이미지는 MD로 바꿀 수 없습니다.");
                         outputs.Add(MarkdownConverter.Convert(file));
@@ -534,12 +574,49 @@ namespace Fanak
         private static BitmapSource RenderPage(PdfDocument document, uint index, int dpi)
         {
             using (PdfPage page = document.GetPage(index))
+                return RenderPageBitmap(page, (uint)Math.Max(1, Math.Round(page.Size.Width * dpi / 96)),
+                    (uint)Math.Max(1, Math.Round(page.Size.Height * dpi / 96)), dpi);
+        }
+
+        internal static void ReadPdfThumbnails(string source, Action<int> countReady, Action<int, BitmapSource> pageReady, CancellationToken cancel)
+        {
+            StorageFile file = Wait(StorageFile.GetFileFromPathAsync(Path.GetFullPath(source)));
+            PdfDocument document = Wait(PdfDocument.LoadFromFileAsync(file));
+            cancel.ThrowIfCancellationRequested();
+            int count = checked((int)document.PageCount);
+            if (count == 0) throw new InvalidDataException("페이지가 없는 PDF입니다.");
+            countReady(count);
+            for (int index = 0; index < count; index++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                BitmapSource thumbnail = null;
+                try
+                {
+                    using (PdfPage page = document.GetPage((uint)index))
+                    {
+                        double scale = 280.0 / Math.Max(1, Math.Max(page.Size.Width, page.Size.Height));
+                        thumbnail = RenderPageBitmap(page, (uint)Math.Max(1, Math.Round(page.Size.Width * scale)),
+                            (uint)Math.Max(1, Math.Round(page.Size.Height * scale)), 96);
+                        thumbnail.Freeze();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("PDF 미리보기 실패: " + (index + 1) + "쪽 - " + ex.Message);
+                }
+                cancel.ThrowIfCancellationRequested();
+                pageReady(index + 1, thumbnail);
+            }
+        }
+
+        private static BitmapSource RenderPageBitmap(PdfPage page, uint width, uint height, int dpi)
+        {
             using (var memory = new InMemoryRandomAccessStream())
             {
                 var options = new PdfPageRenderOptions
                 {
-                    DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * dpi / 96)),
-                    DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * dpi / 96))
+                    DestinationWidth = width,
+                    DestinationHeight = height
                 };
                 Wait(page.RenderToStreamAsync(memory, options));
 

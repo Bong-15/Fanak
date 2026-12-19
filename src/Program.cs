@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
 using WinForms = System.Windows.Forms;
@@ -75,6 +76,29 @@ namespace Fanak
                 {
                     int[] v = args[++i].Split(',').Select(p => int.Parse(p, CultureInfo.InvariantCulture)).ToArray();
                     request.Crop = new Int32Rect(v[0], v[1], v[2], v[3]);
+                }
+                else if (args[i] == "--pages" && i + 1 < args.Length)
+                {
+                    try
+                    {
+                        request.PdfPages = args[++i].Split(',').Select(value =>
+                        {
+                            string[] parts = value.Split(':');
+                            if (parts.Length > 2) throw new FormatException();
+                            return new PdfPageEdit { Number = int.Parse(parts[0], CultureInfo.InvariantCulture), Rotation = parts.Length == 2 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 0 };
+                        }).ToArray();
+                    }
+                    catch (FormatException) { Log.Write("페이지 번호 또는 회전 각도가 올바르지 않습니다."); return 1; }
+                    catch (OverflowException) { Log.Write("페이지 번호 또는 회전 각도가 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--extract") request.ExtractPages = true;
+                else if (args[i] == "--compression" && i + 1 < args.Length)
+                {
+                    if (!Enum.TryParse(args[++i], true, out request.Compression)) { Log.Write("PDF 압축 옵션이 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--threshold" && i + 1 < args.Length)
+                {
+                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out request.SignatureThreshold)) { Log.Write("서명 배경 기준이 올바르지 않습니다."); return 1; }
                 }
                 else files.Add(args[i]);
             }
@@ -290,11 +314,23 @@ namespace Fanak
             }
             else if (format == Converter.CropAction)
             {
-                OpenCrop(files[0]);
+                OpenImageEditor(files[0], "자르기", image => new CropWindow(files[0], image, Submit));
             }
             else if (format == Converter.MergeAction)
             {
                 new PdfMergeWindow(files, Submit).Show();
+            }
+            else if (format == Converter.PageEditAction)
+            {
+                new PdfPageWindow(files[0], Submit).Show();
+            }
+            else if (format == Converter.CompressAction)
+            {
+                new PdfCompressWindow(files, Submit).Show();
+            }
+            else if (format == Converter.SignatureAction)
+            {
+                OpenImageEditor(files[0], "서명 추출", image => new SignatureWindow(files[0], image, Submit));
             }
             else
             {
@@ -304,8 +340,16 @@ namespace Fanak
 
         private void Submit(ConvertRequest request)
         {
-            string title = request.Format == Converter.KeepFormat ? "저장 중" :
-                request.Format == Converter.MergeAction ? "PDF 병합 중" : request.Format + "로 변환 중";
+            string title;
+            switch (request.Format)
+            {
+                case Converter.KeepFormat: title = "저장 중"; break;
+                case Converter.MergeAction: title = "PDF 병합 중"; break;
+                case Converter.PageEditAction: title = request.ExtractPages ? "PDF 페이지 추출 중" : "PDF 페이지 편집 중"; break;
+                case Converter.CompressAction: title = "PDF 압축 중"; break;
+                case Converter.SignatureAction: title = "서명 추출 중"; break;
+                default: title = request.Format + "로 변환 중"; break;
+            }
             if (_pending == 0)
             {
                 _cancel.Dispose();
@@ -334,18 +378,18 @@ namespace Fanak
         }
 
         // Large images decode off the UI thread so the mouse hook does not stall the whole system's pointer.
-        private void OpenCrop(string file)
+        private void OpenImageEditor(string file, string name, Func<BitmapSource, Window> create)
         {
             Task.Run(() => Converter.LoadUpright(file)).ContinueWith(task =>
             {
                 if (task.IsFaulted)
                 {
                     string message = task.Exception.GetBaseException().Message;
-                    Log.Write("자르기 창 열기 실패: " + file + " - " + message);
+                    Log.Write(name + " 창 열기 실패: " + file + " - " + message);
                     _status.ShowFailed(0, 1, message, null);
                     return;
                 }
-                new CropWindow(file, task.Result, Submit).Show();
+                create(task.Result).Show();
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
@@ -356,6 +400,9 @@ namespace Fanak
             _failed += failed;
             if (_firstError == null) _firstError = error;
             if (job.Dpi.HasValue) _note = job.Dpi.Value + " DPI로 저장된 것을 확인했습니다.";
+            if (job.CompressionBefore > 0)
+                _note = PdfCompressWindow.FormatSize(job.CompressionBefore) + " → " + PdfCompressWindow.FormatSize(job.CompressionAfter) +
+                    " (" + (100.0 * (job.CompressionBefore - job.CompressionAfter) / job.CompressionBefore).ToString("0.#") + "% 감소)";
             if (_pending > 0) return;
 
             SetStatus("대기 중");

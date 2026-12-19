@@ -1,14 +1,14 @@
 # Fanak 변환기 (Fanak) 개발 문서
 
-탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, PDF 병합, 이미지 자르기, DPI 변경, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
+탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, PDF 병합·편집·압축, 이미지 자르기, DPI 변경, 서명 배경 제거, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
 
 **[최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** zip을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-현재 버전은 **261218 ver 1.1**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
+현재 버전은 **261219 ver 1.2**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 
 ## 빌드
 
-Windows에 포함된 C# 컴파일러를 쓰므로 따로 설치할 것이 없습니다. 첫 빌드에서 PDF 병합 엔진인 QPDF의 공식 Windows 배포본을 내려받고 SHA256 체크섬을 확인합니다. 결과는 `dist/Fanak`에 만들어지며, 이 폴더 전체를 배포하면 됩니다.
+Windows에 포함된 C# 컴파일러를 쓰므로 따로 설치할 것이 없습니다. 첫 빌드에서 PDF 처리 엔진인 QPDF의 공식 Windows 배포본을 내려받고 SHA256 체크섬을 확인합니다. 결과는 `dist/Fanak`에 만들어지며, 이 폴더 전체를 배포하면 됩니다.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File build.ps1
@@ -25,7 +25,10 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - `src/Theme.cs`: 모든 창이 함께 쓰는 스타일입니다.
 - `src/Converter.cs`: 지원 형식 판단, 변환, DPI 확인, JPG DPI 수정을 맡습니다. 이미지는 WIC, PDF 읽기는 Windows.Data.Pdf를 쓰고, PDF 쓰기는 직접 구현했습니다.
 - `src/PdfMergeWindow.cs`: 드래그 또는 위·아래 버튼으로 PDF 병합 순서를 지정하는 창입니다.
-- `src/PdfMerger.cs`: 배포본에 들어 있는 [QPDF](https://github.com/qpdf/qpdf)를 실행해 PDF 페이지를 병합합니다.
+- `src/PdfPageWindow.cs`, `src/PdfCompressWindow.cs`: PDF 페이지 편집과 압축 설정 창입니다.
+- `src/ReorderListBox.cs`: PDF 병합 및 페이지 편집 목록의 드래그 순서 변경입니다.
+- `src/PdfOperations.cs`: 배포본에 들어 있는 [QPDF](https://github.com/qpdf/qpdf)를 실행해 PDF 페이지를 병합·편집·압축합니다.
+- `src/SignatureWindow.cs`, `src/SignatureImage.cs`: 서명 사진의 종이 배경을 투명하게 만드는 창과 이미지 처리입니다.
 - `src/Markdown.cs`: MD 변환의 입구와 공통 출력(서식, 표, 각주, 그림 폴더)입니다.
 - `src/OfficeReaders.cs`: `.docx`, `.pptx`, `.xlsx`, `.hwpx`를 읽습니다. 모두 XML을 담은 zip이라 해당 프로그램이 필요 없습니다.
 - `src/HwpReader.cs`: 나머지 한글 형식을 읽습니다. 확장자가 아니라 파일 첫 바이트로 HWP 5.0(`.hwp`, `.hwt`), HWP 3.x, HWPML(`.hml`, `.hwpml`), zip(`.hwpx`, `.hwtx`, `.owpml`)을 가립니다.
@@ -64,6 +67,15 @@ PDF 병합은 지정한 파일 순서대로 실행합니다.
 
 ```bash
 Fanak.exe --convert MERGE 01.pdf 02.pdf
+```
+
+PDF 페이지 편집, 압축, 서명 배경 제거를 명령줄에서도 실행할 수 있습니다. 페이지 번호는 1부터 시작하고 `:` 뒤 숫자는 원본에서 추가할 회전 각도(0, 90, 180, 270)입니다. `--extract`를 붙이면 선택 페이지 추출 파일이 됩니다. 압축 옵션은 `Lossless`, `Balanced`, `Small`입니다.
+
+```bash
+Fanak.exe --convert PDFEDIT --pages 3:90,1,2 input.pdf
+Fanak.exe --convert PDFEDIT --pages 1,3 --extract input.pdf
+Fanak.exe --convert COMPRESS --compression Lossless input.pdf
+Fanak.exe --convert SIGNATURE --threshold 220 signature.jpg
 ```
 
 ## 알려진 제한
