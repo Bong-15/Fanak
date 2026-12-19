@@ -42,7 +42,13 @@ macOS의 Python 3.12, Xcode Command Line Tools, .NET 8 SDK를 설치한 뒤 이 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt pytest==9.2.0 pyinstaller==6.22.3
+# Intel Mac은 OpenSSL과 Rust를 설치하고 cryptography를 정적으로 빌드합니다.
+if [ "$(uname -m)" = x86_64 ]; then
+  brew install openssl@3 rust
+  OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" \
+    python -m pip install --no-cache-dir --no-binary cryptography cryptography==51.0.1
+fi
+python -m pip install -r requirements.txt cryptography==51.0.1 pytest==9.2.0 pyinstaller==6.22.3
 bash build.sh
 ```
 
