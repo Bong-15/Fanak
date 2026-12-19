@@ -16,8 +16,9 @@ namespace Fanak
     {
         public const int GeneralTab = 0;
         public const int GuideTab = 1;
+        public const int SignatureTab = 2;
         private const int MaxHotkeyKeys = 3;
-        private const string Version = "261219 ver 1.3";
+        private const string Version = "261219 ver 1.4";
 
         private readonly AppSettings _settings;
         private readonly Action _changed;
@@ -56,6 +57,7 @@ namespace Fanak
             _tabs = new TabControl();
             _tabs.Items.Add(new TabItem { Header = "일반", Content = BuildGeneral() });
             _tabs.Items.Add(new TabItem { Header = "사용법", Content = new ScrollViewer { Content = BuildGuide(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } });
+            _tabs.Items.Add(new TabItem { Header = "서명", Content = new SignatureLibraryPanel(SignatureLibrary.Default) });
             _tabs.Items.Add(new TabItem { Header = "정보", Content = BuildAbout(openLog, quit) });
             _tabs.SelectedIndex = tab;
 
@@ -275,6 +277,7 @@ namespace Fanak
                 { "PDF 페이지 편집", "PDF 한 개의 페이지를 드래그해 순서를 변경하고, 회전·삭제·선택 페이지 추출을 할 수 있습니다." },
                 { "PDF 압축", "무손실, 균형, 최소 용량 중 선택하여 PDF 용량을 줄입니다." },
                 { "PDF 서명 삽입", "PDF 페이지에서 서명 이미지를 원하는 위치로 이동하고 크기를 조절하여 저장합니다." },
+                { "서명 보관함", "자주 사용하는 서명 이미지를 이름으로 등록하거나 PDF 서명 삽입에서 바로 선택합니다." },
                 { "PDF → 이미지", "페이지마다 이미지 파일 하나로 저장합니다." },
                 { "자르기", "창에서 영역을 지정해 저장합니다. 이미지 한 장일 때 쓸 수 있습니다." },
                 { "서명 추출", "흰 종이 배경을 제거하고 투명 여백을 자동으로 잘라 투명 PNG로 저장합니다." },

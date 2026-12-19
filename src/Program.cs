@@ -253,6 +253,7 @@ namespace Fanak
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("설정", null, (s, e) => ShowSettings(SettingsWindow.GeneralTab));
             menu.Items.Add("사용법", null, (s, e) => ShowSettings(SettingsWindow.GuideTab));
+            menu.Items.Add("서명 관리", null, (s, e) => ShowSettings(SettingsWindow.SignatureTab));
             menu.Items.Add("변환 기록 열기", null, (s, e) => OpenLog());
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("종료", null, (s, e) => _app.Shutdown());

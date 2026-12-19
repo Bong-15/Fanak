@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Windows.Media.Imaging;
 
 namespace Fanak
 {
@@ -59,18 +60,22 @@ namespace Fanak
             return Run(source, arguments, "_압축", "PDF 압축", cancel, true);
         }
 
-        internal static string Sign(string file, string signature, PdfSignaturePlacement[] placements, CancellationToken cancel)
+        internal static string Sign(string file, string signature, BitmapSource image, PdfSignaturePlacement[] placements, CancellationToken cancel)
         {
             string source = ValidatePdf(file);
-            if (string.IsNullOrEmpty(signature) || Converter.KindOf(signature) != FileKind.Image || !File.Exists(signature))
-                throw new ArgumentException("서명 이미지 파일을 선택해 주세요.");
+            if (image == null)
+            {
+                if (string.IsNullOrEmpty(signature) || Converter.KindOf(signature) != FileKind.Image || !File.Exists(signature))
+                    throw new ArgumentException("서명 이미지 파일을 선택해 주세요.");
+                image = Converter.LoadUpright(signature);
+            }
             if (placements == null || placements.Length == 0) throw new ArgumentException("PDF에 서명을 배치해 주세요.");
             string metadata = Path.GetTempFileName();
             string update = Path.GetTempFileName();
             try
             {
                 Execute(new[] { "--json=2", "--json-key=pages", "--json-key=qpdf", "--json-stream-data=none", source, metadata }, "PDF 정보 읽기", cancel);
-                PdfSignature.CreateUpdate(metadata, update, Converter.LoadUpright(signature), placements, cancel);
+                PdfSignature.CreateUpdate(metadata, update, image, placements, cancel);
                 return Run(source, new[] { source, "--update-from-json=" + update, "--min-version=1.4" }, "_서명", "PDF 서명 삽입", cancel);
             }
             finally

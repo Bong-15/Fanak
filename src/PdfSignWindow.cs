@@ -10,7 +10,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
-using Microsoft.Win32;
 using IOPath = System.IO.Path;
 
 namespace Fanak
@@ -20,6 +19,7 @@ namespace Fanak
         private const double HandleSize = 32;
         private readonly string _file;
         private readonly Action<ConvertRequest> _submit;
+        private readonly SignatureLibrary _library;
         private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
         private readonly Dictionary<int, Rect> _placements = new Dictionary<int, Rect>();
         private readonly Dictionary<int, double> _pageAspects = new Dictionary<int, double>();
@@ -32,6 +32,8 @@ namespace Fanak
         private readonly Button _previous = new Button { Content = "←", MinWidth = 42 };
         private readonly Button _next = new Button { Content = "→", MinWidth = 42 };
         private readonly Button _choose = new Button { Content = "서명 이미지 선택" };
+        private readonly ComboBox _registered = new ComboBox { Width = 180, Padding = new Thickness(5, 3, 5, 3) };
+        private readonly Button _register = new Button { Content = "현재 서명 등록" };
         private readonly Button _add = new Button { Content = "이 페이지에 추가" };
         private readonly Button _remove = new Button { Content = "이 페이지에서 제거" };
         private readonly Button _save = new Button { Content = "서명본 저장", IsDefault = true };
@@ -45,14 +47,19 @@ namespace Fanak
         private string _signatureFile;
         private int _pageNumber;
         private bool _pageLoading, _signatureLoading, _closed, _updating, _initialStamp;
+        private bool _refreshingLibrary;
         private bool _dragging, _resizing;
         private Point _dragStart;
         private Rect _startRect;
 
         public PdfSignWindow(string file, string initialSignature, Action<ConvertRequest> submit)
+            : this(file, initialSignature, submit, SignatureLibrary.Default) { }
+
+        internal PdfSignWindow(string file, string initialSignature, Action<ConvertRequest> submit, SignatureLibrary library)
         {
             _file = file;
             _submit = submit;
+            _library = library;
             Title = "PDF 서명 삽입";
             Width = 920;
             Height = 760;
@@ -77,9 +84,18 @@ namespace Fanak
             var top = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             top.Children.Add(Ui.Heading(IOPath.GetFileName(file)));
             var chooser = new DockPanel { Margin = new Thickness(0, 8, 0, 6) };
+            var registeredLabel = new TextBlock { Text = "등록 서명", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            _registered.Margin = new Thickness(0, 0, 8, 0);
+            _register.Margin = new Thickness(0, 0, 10, 0);
             _choose.Margin = new Thickness(0, 0, 10, 0);
+            DockPanel.SetDock(registeredLabel, Dock.Left);
+            DockPanel.SetDock(_registered, Dock.Left);
+            DockPanel.SetDock(_register, Dock.Left);
             DockPanel.SetDock(_choose, Dock.Left);
+            chooser.Children.Add(registeredLabel);
+            chooser.Children.Add(_registered);
             chooser.Children.Add(_choose);
+            chooser.Children.Add(_register);
             _signatureName.VerticalAlignment = VerticalAlignment.Center;
             _signatureName.TextTrimming = TextTrimming.CharacterEllipsis;
             chooser.Children.Add(_signatureName);
@@ -125,6 +141,13 @@ namespace Fanak
             Content = root;
 
             _choose.Click += (s, e) => ChooseSignature();
+            _registered.SelectionChanged += (s, e) =>
+            {
+                var selected = _registered.SelectedItem as RegisteredSignature;
+                if (!_refreshingLibrary && selected != null && !string.Equals(selected.FilePath, _signatureFile, StringComparison.OrdinalIgnoreCase))
+                    LoadSignature(selected.FilePath);
+            };
+            _register.Click += (s, e) => RegisterCurrent();
             _previous.Click += (s, e) => LoadPage(_pageNumber - 1);
             _next.Click += (s, e) => LoadPage(_pageNumber + 1);
             _pagePicker.SelectionChanged += (s, e) => { if (!_updating && _pagePicker.SelectedIndex >= 0) LoadPage(_pagePicker.SelectedIndex + 1); };
@@ -135,10 +158,13 @@ namespace Fanak
             close.Click += (s, e) => Close();
             Loaded += (s, e) =>
             {
+                _library.Changed += RefreshLibrary;
+                RefreshLibrary();
                 LoadPage(1);
                 if (!string.IsNullOrEmpty(initialSignature)) LoadSignature(initialSignature);
             };
-            Closed += (s, e) => { _closed = true; _cancel.Cancel(); DisposeIfClosed(); };
+            Closed += (s, e) => { _library.Changed -= RefreshLibrary; _closed = true; _cancel.Cancel(); DisposeIfClosed(); };
+            RefreshLibrary();
             UpdateStamp();
         }
 
@@ -195,8 +221,43 @@ namespace Fanak
 
         private void ChooseSignature()
         {
-            var dialog = new OpenFileDialog { Title = "추출한 서명 이미지 선택", Filter = "이미지 파일|*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.tif;*.tiff;*.gif;*.webp;*.heic;*.heif;*.ico|모든 파일|*.*", InitialDirectory = IOPath.GetDirectoryName(_file) };
-            if (dialog.ShowDialog(this) == true) LoadSignature(dialog.FileName);
+            string file = SignatureNameDialog.ChooseImage(this, IOPath.GetDirectoryName(_file));
+            if (file != null) LoadSignature(file);
+        }
+
+        private void RefreshLibrary()
+        {
+            _refreshingLibrary = true;
+            try
+            {
+                RegisteredSignature[] entries = _library.List();
+                _registered.Items.Clear();
+                _registered.Items.Add(entries.Length == 0 ? "등록된 서명 없음" : "등록된 서명 선택");
+                foreach (RegisteredSignature entry in entries) _registered.Items.Add(entry);
+                RegisteredSignature current = entries.FirstOrDefault(entry => string.Equals(entry.FilePath, _signatureFile, StringComparison.OrdinalIgnoreCase));
+                _registered.SelectedItem = current ?? _registered.Items[0];
+            }
+            catch (Exception ex)
+            {
+                _registered.Items.Clear();
+                _registered.Items.Add("보관함 읽기 실패");
+                _registered.SelectedIndex = 0;
+                _status.Text = "서명 보관함을 읽을 수 없습니다. " + ex.Message;
+            }
+            finally { _refreshingLibrary = false; }
+            UpdateControls();
+        }
+
+        private void RegisterCurrent()
+        {
+            if (_signature == null) return;
+            RegisteredSignature entry = SignatureNameDialog.Register(this, _library, IOPath.GetFileNameWithoutExtension(_signatureFile), _signature);
+            if (entry == null) return;
+            _signatureFile = entry.FilePath;
+            _signatureName.Text = entry.Name;
+            _signatureName.ToolTip = entry.FilePath;
+            RefreshLibrary();
+            _status.Text = "‘" + entry.Name + "’ 서명을 등록했습니다.";
         }
 
         private async void LoadSignature(string file)
@@ -213,7 +274,11 @@ namespace Fanak
             }
             catch (Exception ex)
             {
-                if (!_closed) _status.Text = "서명 이미지를 열 수 없습니다. " + ex.Message;
+                if (!_closed)
+                {
+                    RefreshLibrary();
+                    _status.Text = "서명 이미지를 열 수 없습니다. " + ex.Message;
+                }
             }
             finally
             {
@@ -230,6 +295,7 @@ namespace Fanak
             _signatureName.Text = IOPath.GetFileName(file);
             _signatureName.ToolTip = file;
             _stamp.Source = image;
+            RefreshLibrary();
             foreach (int page in _placements.Keys.ToArray())
             {
                 Rect old = _placements[page];
@@ -297,6 +363,9 @@ namespace Fanak
             bool ready = _page != null && !_pageLoading;
             bool hasStamp = _placements.ContainsKey(_pageNumber);
             _choose.IsEnabled = !_signatureLoading;
+            _registered.IsEnabled = !_signatureLoading && _registered.Items.Count > 1;
+            _register.IsEnabled = !_signatureLoading && _signature != null && !_registered.Items.OfType<RegisteredSignature>()
+                .Any(entry => string.Equals(entry.FilePath, _signatureFile, StringComparison.OrdinalIgnoreCase));
             _pagePicker.IsEnabled = ready;
             _previous.IsEnabled = ready && _pageNumber > 1;
             _next.IsEnabled = ready && _pageNumber < _page.PageCount;
@@ -395,7 +464,7 @@ namespace Fanak
             {
                 Page = pair.Key, X = pair.Value.X, Y = pair.Value.Y, Width = pair.Value.Width, Height = pair.Value.Height
             }).ToArray();
-            _submit(new ConvertRequest { Files = new[] { _file }, Format = Converter.PdfSignAction, SignatureFile = _signatureFile, SignaturePlacements = placements });
+            _submit(new ConvertRequest { Files = new[] { _file }, Format = Converter.PdfSignAction, SignatureFile = _signatureFile, SignatureBitmap = _signature, SignaturePlacements = placements });
             Close();
         }
 

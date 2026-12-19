@@ -4,7 +4,7 @@
 
 **[최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** zip을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-현재 버전은 **261219 ver 1.3**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
+현재 버전은 **261219 ver 1.4**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 
 ## 빌드
 
@@ -30,6 +30,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - `src/PdfOperations.cs`: 배포본에 들어 있는 [QPDF](https://github.com/qpdf/qpdf)를 실행해 PDF 페이지를 병합·편집·압축합니다.
 - `src/SignatureWindow.cs`, `src/SignatureImage.cs`: 서명 사진의 종이 배경을 투명하게 만들고 여백을 자동으로 자르는 창과 이미지 처리입니다.
 - `src/PdfSignWindow.cs`, `src/PdfSignature.cs`: PDF 페이지에서 서명 위치와 크기를 지정하고 투명 이미지 객체를 삽입합니다.
+- `src/SignatureLibrary.cs`, `src/SignatureLibraryPanel.cs`: 자주 사용하는 서명 이미지를 현재 Windows 계정에 등록하고 관리합니다.
 - `src/Markdown.cs`: MD 변환의 입구와 공통 출력(서식, 표, 각주, 그림 폴더)입니다.
 - `src/OfficeReaders.cs`: `.docx`, `.pptx`, `.xlsx`, `.hwpx`를 읽습니다. 모두 XML을 담은 zip이라 해당 프로그램이 필요 없습니다.
 - `src/HwpReader.cs`: 나머지 한글 형식을 읽습니다. 확장자가 아니라 파일 첫 바이트로 HWP 5.0(`.hwp`, `.hwt`), HWP 3.x, HWPML(`.hml`, `.hwpml`), zip(`.hwpx`, `.hwtx`, `.owpml`)을 가립니다.
@@ -47,6 +48,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 - **설정:** `Fanak.exe` 옆의 `settings.ini`. 폴더에 쓸 수 없으면 `%LOCALAPPDATA%\Fanak\settings.ini`.
 - **변환 기록:** `%LOCALAPPDATA%\Fanak\fanak.log`. 파일 경로가 담기므로 일부러 배포 폴더 밖에 둡니다. 1MB를 넘으면 새로 시작합니다.
+- **등록된 서명:** `%LOCALAPPDATA%\Fanak\Signatures`의 이름별 PNG 파일입니다. 앱 업데이트와 별도로 유지되며 현재 Windows 계정에서 관리합니다.
 - **자동 실행:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`의 `FanakConvert`. 켰을 때만 만들어집니다.
 
 ## DPI 처리

@@ -41,6 +41,7 @@ namespace Fanak
         public int SignatureThreshold = 220;
         public bool TrimSignature = true;
         public string SignatureFile;
+        public BitmapSource SignatureBitmap;
         public PdfSignaturePlacement[] SignaturePlacements;
         public CancellationToken Cancel;
         public Action<string, int, int> FileStarted;
@@ -256,7 +257,7 @@ namespace Fanak
                     FileKind kind = KindOf(file);
                     if (kind == FileKind.Unknown) throw new NotSupportedException("지원하지 않는 파일 형식입니다.");
                     if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
-                    else if (format == PdfSignAction) outputs.Add(PdfOperations.Sign(file, request.SignatureFile, request.SignaturePlacements, request.Cancel));
+                    else if (format == PdfSignAction) outputs.Add(PdfOperations.Sign(file, request.SignatureFile, request.SignatureBitmap, request.SignaturePlacements, request.Cancel));
                     else if (format == CompressAction)
                     {
                         long before = new FileInfo(file).Length;
@@ -430,7 +431,7 @@ namespace Fanak
             return BitmapSource.Create(image.PixelWidth, image.PixelHeight, dpi, dpi, image.Format, image.Palette, pixels, stride);
         }
 
-        private static void WriteImage(BitmapSource image, string output, string format)
+        internal static void WriteImage(BitmapSource image, string output, string format)
         {
             if (format == "JPG" || format == "BMP") image = FlattenOnWhite(image);
             BitmapEncoder encoder = CreateEncoder(format);

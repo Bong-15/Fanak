@@ -60,6 +60,17 @@ namespace Fanak
             return new Border { Style = Find("Card"), Child = content };
         }
 
+        public static Brush Checkerboard()
+        {
+            var drawing = new DrawingGroup();
+            drawing.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(0, 0, 20, 20))));
+            drawing.Children.Add(new GeometryDrawing(Brushes.LightGray, null, new RectangleGeometry(new Rect(0, 0, 10, 10))));
+            drawing.Children.Add(new GeometryDrawing(Brushes.LightGray, null, new RectangleGeometry(new Rect(10, 10, 10, 10))));
+            var brush = new DrawingBrush(drawing) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 20, 20) };
+            brush.Freeze();
+            return brush;
+        }
+
         public static ComboBox DpiBox(string initial, bool allowKeep)
         {
             var box = new ComboBox { IsEditable = true, Width = 104, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 5, 6, 5) };
