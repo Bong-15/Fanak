@@ -1,0 +1,61 @@
+name: Build Fanak macOS
+
+on:
+  push:
+    branches: [macos]
+    paths:
+      - 'macos/**'
+      - 'src/Markdown.cs'
+      - 'src/OfficeReaders.cs'
+      - 'src/HwpReader.cs'
+      - 'src/Hwp3Codes.cs'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      FANAK_REQUIRE_OFFICE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install dependencies
+        run: python -m pip install -r macos/requirements.txt pytest==9.2.0 pyinstaller==6.22.3
+      - name: Install LibreOffice for conversion tests
+        run: |
+          if [ ! -x /Applications/LibreOffice.app/Contents/MacOS/soffice ]; then
+            brew install --cask libreoffice
+          fi
+      - name: Build and test
+        run: bash macos/build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.arch }}
+          path: macos/build/test-results.xml
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fanak-macOS-${{ matrix.arch }}
+          path: macos/dist/Fanak_macOS_${{ matrix.arch }}_ver1.5.zip
+          if-no-files-found: error
