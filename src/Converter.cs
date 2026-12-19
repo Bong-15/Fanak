@@ -43,6 +43,11 @@ namespace Fanak
         public string SignatureFile;
         public BitmapSource SignatureBitmap;
         public PdfSignaturePlacement[] SignaturePlacements;
+        public ImageResizeOptions ImageResize;
+        public ImageCompressOptions ImageCompress;
+        public ImageMergeOptions ImageMerge;
+        public string OcrLanguage;
+        public string OcrText;
         public CancellationToken Cancel;
         public Action<string, int, int> FileStarted;
     }
@@ -64,6 +69,11 @@ namespace Fanak
         public const string CompressAction = "COMPRESS";
         public const string SignatureAction = "SIGNATURE";
         public const string PdfSignAction = "PDFSIGN";
+        public const string ImageToolsAction = "IMAGETOOLS";
+        public const string ResizeAction = "RESIZE";
+        public const string ImageCompressAction = "IMGCOMPRESS";
+        public const string OcrAction = "OCR";
+        public const string ImageMergeAction = "IMGMERGE";
         public const string KeepFormat = "ORIGINAL";
         public const int MinDpi = 1;
         public const int MaxDpi = 2400;
@@ -128,6 +138,7 @@ namespace Fanak
             if (action == CompressAction) return "PDF 압축";
             if (action == SignatureAction) return "서명 추출";
             if (action == PdfSignAction) return "서명 삽입";
+            if (action == ImageToolsAction) return "이미지 도구";
             return action;
         }
 
@@ -183,6 +194,8 @@ namespace Fanak
             }
             if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
                 plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), CompressAction);
+            if (kinds.Count == 1 && kinds[0] == FileKind.Image)
+                plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), ImageToolsAction);
             return plan;
         }
 
@@ -200,6 +213,11 @@ namespace Fanak
                 case "gif": return "GIF";
                 default: return null;
             }
+        }
+
+        internal static string DefaultImageFormat(string source)
+        {
+            return NormalizeFormat(Ext(source)) ?? "PNG";
         }
 
         // Runs one request and returns the files it created. Failures are per file, except that a
@@ -223,6 +241,23 @@ namespace Fanak
                 {
                     if (request.Cancel.IsCancellationRequested) Log.Write("PDF 병합 취소");
                     else onFailure(request.Files.FirstOrDefault() ?? "PDF 병합", ex);
+                }
+                return outputs;
+            }
+
+            if (format == ImageMergeAction)
+            {
+                try
+                {
+                    request.Cancel.ThrowIfCancellationRequested();
+                    if (request.Files.Length < 2) throw new ArgumentException("이미지 파일을 두 개 이상 선택해 주세요.");
+                    if (request.FileStarted != null) request.FileStarted(request.Files[0], 1, 1);
+                    outputs.Add(ImageProcessing.Merge(request.Files, request.ImageMerge, request.Cancel));
+                }
+                catch (Exception ex)
+                {
+                    if (request.Cancel.IsCancellationRequested) Log.Write("이미지 병합 취소");
+                    else onFailure(request.Files.FirstOrDefault() ?? "이미지 병합", ex);
                 }
                 return outputs;
             }
@@ -275,6 +310,20 @@ namespace Fanak
                         request.Cancel.ThrowIfCancellationRequested();
                         WriteImage(signature, output, "PNG");
                         outputs.Add(output);
+                    }
+                    else if (format == ResizeAction || format == ImageCompressAction || format == OcrAction)
+                    {
+                        if (kind != FileKind.Image) throw new NotSupportedException("이미지 파일에 사용할 수 있는 기능입니다.");
+                        if (format == ResizeAction) outputs.Add(ImageProcessing.Resize(file, request.ImageResize, request.Cancel));
+                        else if (format == ImageCompressAction)
+                        {
+                            long before = new FileInfo(file).Length;
+                            string output = ImageProcessing.Compress(file, request.ImageCompress, request.Cancel);
+                            outputs.Add(output);
+                            request.CompressionBefore += before;
+                            request.CompressionAfter += new FileInfo(output).Length;
+                        }
+                        else outputs.Add(ImageOcr.Save(file, request.OcrLanguage, request.OcrText, request.Cancel));
                     }
                     else if (format == "MD")
                     {
@@ -425,29 +474,53 @@ namespace Fanak
 
         private static BitmapSource WithDpi(BitmapSource image, double dpi)
         {
+            return WithDpi(image, dpi, dpi);
+        }
+
+        internal static BitmapSource WithDpi(BitmapSource image, double dpiX, double dpiY)
+        {
             int stride = (image.PixelWidth * image.Format.BitsPerPixel + 7) / 8;
             var pixels = new byte[stride * image.PixelHeight];
             image.CopyPixels(pixels, stride, 0);
-            return BitmapSource.Create(image.PixelWidth, image.PixelHeight, dpi, dpi, image.Format, image.Palette, pixels, stride);
+            return BitmapSource.Create(image.PixelWidth, image.PixelHeight, dpiX, dpiY, image.Format, image.Palette, pixels, stride);
         }
 
         internal static void WriteImage(BitmapSource image, string output, string format)
         {
-            if (format == "JPG" || format == "BMP") image = FlattenOnWhite(image);
-            BitmapEncoder encoder = CreateEncoder(format);
-            encoder.Frames.Add(BitmapFrame.Create(image));
+            BitmapEncoder encoder = EncoderFor(image, format, 90);
+            bool created = false;
             try
             {
                 using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write))
                 {
+                    created = true;
                     encoder.Save(stream);
                 }
             }
             catch
             {
-                TryDelete(output);
+                if (created) TryDelete(output);
                 throw;
             }
+        }
+
+        internal static byte[] EncodeImage(BitmapSource image, string format, int quality)
+        {
+            using (var stream = new MemoryStream())
+            {
+                EncoderFor(image, format, quality).Save(stream);
+                return stream.ToArray();
+            }
+        }
+
+        private static BitmapEncoder EncoderFor(BitmapSource image, string format, int quality)
+        {
+            if (format == "JPG" || format == "BMP") image = FlattenOnWhite(image);
+            BitmapEncoder encoder = CreateEncoder(format);
+            var jpeg = encoder as JpegBitmapEncoder;
+            if (jpeg != null) jpeg.QualityLevel = quality;
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            return encoder;
         }
 
         private static BitmapFrame LoadFrame(string source)
@@ -527,7 +600,7 @@ namespace Fanak
         }
 
         // JPG, BMP and the PDF pages have no alpha channel here; without this, transparent areas turn black.
-        private static BitmapSource FlattenOnWhite(BitmapSource image)
+        internal static BitmapSource FlattenOnWhite(BitmapSource image)
         {
             var bgra = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
             int stride = bgra.PixelWidth * 4;

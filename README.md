@@ -1,10 +1,10 @@
 # Fanak 변환기 (Fanak) 개발 문서
 
-탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, PDF 병합·편집·압축, 이미지 자르기, DPI 변경, 서명 배경 제거·PDF 삽입, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
+탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, 이미지 크기 조절·압축·OCR·병합, PDF 병합·편집·압축, 이미지 자르기, DPI 변경, 서명 배경 제거·PDF 삽입, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
 
 **[최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** zip을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-현재 버전은 **261219 ver 1.4**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
+현재 버전은 **261219 ver 1.5**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 
 ## 빌드
 
@@ -24,9 +24,12 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - `src/Settings.cs`: 설정 저장, 자동 실행, 호출 키 이름을 맡습니다.
 - `src/Theme.cs`: 모든 창이 함께 쓰는 스타일입니다.
 - `src/Converter.cs`: 지원 형식 판단, 변환, DPI 확인, JPG DPI 수정을 맡습니다. 이미지는 WIC, PDF 읽기는 Windows.Data.Pdf를 쓰고, PDF 쓰기는 직접 구현했습니다.
+- `src/ImageProcessing.cs`: 픽셀 크기 조절, JPEG·PNG 압축, 가로·세로·격자 이미지 병합을 처리합니다.
+- `src/ImageOcr.cs`: Windows에 설치된 OCR 언어로 이미지의 글자를 추출합니다.
+- `src/ImageToolWindows.cs`, `src/ImageMergeWindow.cs`: 이미지 도구 선택, 크기·압축·OCR 설정, 병합 순서와 배치를 지정하는 창입니다.
 - `src/PdfMergeWindow.cs`: 드래그 또는 위·아래 버튼으로 PDF 병합 순서를 지정하는 창입니다.
 - `src/PdfPageWindow.cs`, `src/PdfCompressWindow.cs`: PDF 페이지 편집과 압축 설정 창입니다.
-- `src/ReorderListBox.cs`: PDF 병합 및 페이지 편집 목록의 드래그 순서 변경입니다.
+- `src/ReorderListBox.cs`: PDF 병합, 페이지 편집 및 이미지 병합 목록의 드래그 순서 변경입니다.
 - `src/PdfOperations.cs`: 배포본에 들어 있는 [QPDF](https://github.com/qpdf/qpdf)를 실행해 PDF 페이지를 병합·편집·압축합니다.
 - `src/SignatureWindow.cs`, `src/SignatureImage.cs`: 서명 사진의 종이 배경을 투명하게 만들고 여백을 자동으로 자르는 창과 이미지 처리입니다.
 - `src/PdfSignWindow.cs`, `src/PdfSignature.cs`: PDF 페이지에서 서명 위치와 크기를 지정하고 투명 이미지 객체를 삽입합니다.
@@ -87,6 +90,16 @@ PDF에 서명 이미지를 삽입할 때는 `--placement` 뒤에 페이지 번�
 
 ```bash
 Fanak.exe --convert PDFSIGN --signature signature.png --placement 1,0.65,0.8,0.2,0.08 input.pdf
+```
+
+이미지 도구는 아래처럼 실행할 수 있습니다. 크기 조절은 원본 비율을 유지하며 `--stretch`를 붙이면 지정한 가로·세로 픽셀로 맞춥니다. 압축은 JPEG 품질 또는 목표 용량(KB)을 지정하며, 목표 용량에 맞추기 위해 해상도가 줄어들 수 있습니다. OCR은 설치된 Windows OCR 언어를 사용합니다. 병합은 지정한 입력 순서로 진행합니다.
+
+```bash
+Fanak.exe --convert RESIZE --size 1200,800 --output-format PNG input.jpg
+Fanak.exe --convert IMGCOMPRESS --quality 85 --output-format JPG input.png
+Fanak.exe --convert IMGCOMPRESS --target-kb 200 --output-format PNG input.png
+Fanak.exe --convert OCR --ocr-language ko input.png
+Fanak.exe --convert IMGMERGE --layout Grid --columns 2 --gap 10 --image-dpi 300 --labels --transparent --output-format PNG a.png b.png c.png
 ```
 
 ## 알려진 제한

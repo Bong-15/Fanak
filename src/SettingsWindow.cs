@@ -18,7 +18,7 @@ namespace Fanak
         public const int GuideTab = 1;
         public const int SignatureTab = 2;
         private const int MaxHotkeyKeys = 3;
-        private const string Version = "261219 ver 1.4";
+        private const string Version = "261219 ver 1.5";
 
         private readonly AppSettings _settings;
         private readonly Action _changed;
@@ -272,6 +272,7 @@ namespace Fanak
             string[,] rows =
             {
                 { "이미지 변환", "PNG, JPG, TIFF, BMP, GIF" },
+                { "이미지 도구", "크기 조절, JPEG·PNG 압축, OCR, 가로·세로·격자 병합을 선택합니다. 이미지 여러 장도 처리할 수 있습니다." },
                 { "PDF 만들기", "이미지를 PDF로 저장합니다. 여러 장은 이름순으로 한 파일에 합칩니다." },
                 { "PDF 병합", "PDF 파일 두 개 이상을 선택한 뒤 드래그하거나 위·아래 버튼으로 순서를 지정하여 한 파일로 합칩니다." },
                 { "PDF 페이지 편집", "PDF 한 개의 페이지를 드래그해 순서를 변경하고, 회전·삭제·선택 페이지 추출을 할 수 있습니다." },

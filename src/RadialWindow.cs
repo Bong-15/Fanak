@@ -214,7 +214,7 @@ namespace Fanak
         // Crop and DPI open a window instead of converting right away, so they form a group of their own.
         private static MenuGroup GroupOf(string format)
         {
-            if (format == Converter.CropAction || format == Converter.DpiAction || format == Converter.SignatureAction) return MenuGroup.Tool;
+            if (format == Converter.CropAction || format == Converter.DpiAction || format == Converter.SignatureAction || format == Converter.ImageToolsAction) return MenuGroup.Tool;
             return format == "PDF" || format == "MD" || format == "DOCX" || format == "HWP" || format == "XLSX" ||
                 format == Converter.MergeAction || format == Converter.PageEditAction || format == Converter.CompressAction || format == Converter.PdfSignAction ? MenuGroup.Document : MenuGroup.Image;
         }
@@ -306,6 +306,7 @@ namespace Fanak
             else if (_selected >= 0 && _formats[_selected] == Converter.CompressAction) _centerText.Text = "PDF 압축";
             else if (_selected >= 0 && _formats[_selected] == Converter.SignatureAction) _centerText.Text = "서명 추출\n배경 제거";
             else if (_selected >= 0 && _formats[_selected] == Converter.PdfSignAction) _centerText.Text = "PDF 서명\n위치 · 크기";
+            else if (_selected >= 0 && _formats[_selected] == Converter.ImageToolsAction) _centerText.Text = "이미지 도구\n크기 · OCR 등";
             else if (_selected >= 0) _centerText.Text = _formats[_selected] + "로 변환";
             else if (_files != null && _files.Length > 1) _centerText.Text = _files.Length + "개 파일\n놓으면 취소";
             else if (_files != null) _centerText.Text = Shorten(System.IO.Path.GetFileName(_files[0])) + "\n놓으면 취소";

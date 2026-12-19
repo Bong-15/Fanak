@@ -69,6 +69,9 @@ namespace Fanak
             var request = new ConvertRequest { Format = args[1] };
             var files = new List<string>();
             var signatures = new List<PdfSignaturePlacement>();
+            var resize = new ImageResizeOptions();
+            var imageCompress = new ImageCompressOptions();
+            var imageMerge = new ImageMergeOptions();
             for (int i = 2; i < args.Length; i++)
             {
                 if (args[i] == "--dpi" && i + 1 < args.Length) request.Dpi = int.Parse(args[++i], CultureInfo.InvariantCulture);
@@ -116,10 +119,53 @@ namespace Fanak
                     catch (FormatException) { Log.Write("PDF 서명 위치가 올바르지 않습니다."); return 1; }
                     catch (OverflowException) { Log.Write("PDF 서명 위치가 올바르지 않습니다."); return 1; }
                 }
+                else if (args[i] == "--size" && i + 1 < args.Length)
+                {
+                    string[] dimensions = args[++i].Split(',');
+                    if (dimensions.Length != 2 || !int.TryParse(dimensions[0], out resize.Width) || !int.TryParse(dimensions[1], out resize.Height)) { Log.Write("이미지 크기 옵션이 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--stretch") resize.KeepAspect = false;
+                else if (args[i] == "--output-format" && i + 1 < args.Length)
+                {
+                    string target = args[++i].ToUpperInvariant();
+                    resize.Format = imageCompress.Format = imageMerge.Format = target == "JPEG" ? "JPG" : target;
+                }
+                else if (args[i] == "--quality" && i + 1 < args.Length)
+                {
+                    if (!int.TryParse(args[++i], out imageCompress.Quality)) { Log.Write("JPEG 품질 옵션이 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--target-kb" && i + 1 < args.Length)
+                {
+                    long kb;
+                    if (!long.TryParse(args[++i], out kb)) { Log.Write("목표 용량이 올바르지 않습니다."); return 1; }
+                    imageCompress.TargetKb = kb;
+                }
+                else if (args[i] == "--layout" && i + 1 < args.Length)
+                {
+                    if (!Enum.TryParse(args[++i], true, out imageMerge.Layout)) { Log.Write("이미지 배치 옵션이 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--columns" && i + 1 < args.Length)
+                {
+                    if (!int.TryParse(args[++i], out imageMerge.Columns)) { Log.Write("격자 열 수가 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--gap" && i + 1 < args.Length)
+                {
+                    if (!int.TryParse(args[++i], out imageMerge.Gap)) { Log.Write("이미지 간격이 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--image-dpi" && i + 1 < args.Length)
+                {
+                    if (!int.TryParse(args[++i], out imageMerge.Dpi)) { Log.Write("이미지 DPI가 올바르지 않습니다."); return 1; }
+                }
+                else if (args[i] == "--labels") imageMerge.Labels = true;
+                else if (args[i] == "--transparent") imageMerge.Transparent = true;
+                else if (args[i] == "--ocr-language" && i + 1 < args.Length) request.OcrLanguage = args[++i];
                 else files.Add(args[i]);
             }
             request.Files = files.ToArray();
             request.SignaturePlacements = signatures.ToArray();
+            request.ImageResize = resize;
+            request.ImageCompress = imageCompress;
+            request.ImageMerge = imageMerge;
 
             int failures = 0;
             try
@@ -356,6 +402,10 @@ namespace Fanak
                 string signature = files.FirstOrDefault(f => Converter.KindOf(f) == FileKind.Image);
                 new PdfSignWindow(pdf, signature, Submit).Show();
             }
+            else if (format == Converter.ImageToolsAction)
+            {
+                new ImageToolsWindow(files, action => OpenImageTool(files, action)).Show();
+            }
             else
             {
                 Submit(new ConvertRequest { Files = files, Format = format, PdfDpi = _settings.DefaultDpi });
@@ -373,6 +423,10 @@ namespace Fanak
                 case Converter.CompressAction: title = "PDF 압축 중"; break;
                 case Converter.SignatureAction: title = "서명 추출 중"; break;
                 case Converter.PdfSignAction: title = "PDF 서명 삽입 중"; break;
+                case Converter.ResizeAction: title = "이미지 크기 조절 중"; break;
+                case Converter.ImageCompressAction: title = "이미지 압축 중"; break;
+                case Converter.OcrAction: title = "텍스트 인식 중"; break;
+                case Converter.ImageMergeAction: title = "이미지 병합 중"; break;
                 default: title = request.Format + "로 변환 중"; break;
             }
             if (_pending == 0)
@@ -400,6 +454,19 @@ namespace Fanak
         {
             _cancel.Cancel();
             OfficePdf.StopActive();
+        }
+
+        private void OpenImageTool(string[] files, string action)
+        {
+            switch (action)
+            {
+                case Converter.ResizeAction:
+                    OpenImageEditor(files[0], "이미지 크기 조절", image => new ImageResizeWindow(files, image, Submit));
+                    break;
+                case Converter.ImageCompressAction: new ImageCompressWindow(files, Submit).Show(); break;
+                case Converter.OcrAction: new ImageOcrWindow(files, Submit).Show(); break;
+                case Converter.ImageMergeAction: new ImageMergeWindow(files, _settings.DefaultDpi, Submit).Show(); break;
+            }
         }
 
         // Large images decode off the UI thread so the mouse hook does not stall the whole system's pointer.
