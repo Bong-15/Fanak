@@ -39,6 +39,7 @@ namespace Fanak
         public long CompressionBefore;
         public long CompressionAfter;
         public int SignatureThreshold = 220;
+        public bool TrimSignature = true;
         public CancellationToken Cancel;
         public Action<string, int, int> FileStarted;
     }
@@ -249,7 +250,8 @@ namespace Fanak
                     else if (format == SignatureAction)
                     {
                         if (kind != FileKind.Image) throw new NotSupportedException("이미지 파일만 사용할 수 있습니다.");
-                        BitmapSource signature = SignatureImage.RemoveBackground(LoadUpright(file), request.SignatureThreshold, request.Cancel);
+                        BitmapSource signature = SignatureImage.RemoveBackground(LoadUpright(file), request.SignatureThreshold, request.TrimSignature, request.Cancel);
+                        if (signature == null) throw new InvalidOperationException("서명 영역을 찾지 못했습니다. 흰색 기준을 높여 보세요.");
                         string output = UniquePath(file, "_서명", "png");
                         request.Cancel.ThrowIfCancellationRequested();
                         WriteImage(signature, output, "PNG");

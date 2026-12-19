@@ -14,14 +14,17 @@ namespace Fanak
         private readonly Image _preview = new Image { Stretch = Stretch.Uniform };
         private readonly Slider _threshold = new Slider { Minimum = 100, Maximum = 255, Value = 220, TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 4, 0, 4) };
         private readonly TextBlock _value = new TextBlock { FontWeight = FontWeights.SemiBold };
+        private readonly CheckBox _trim = new CheckBox { Content = "투명 여백 자동 자르기", IsChecked = true, Margin = new Thickness(0, 12, 0, 0) };
+        private readonly TextBlock _emptyHint = new TextBlock { Text = "서명 영역을 찾지 못했습니다. 흰색 기준을 높여 보세요.", Foreground = Ui.ErrorBrush, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+        private readonly Button _save;
 
         public SignatureWindow(string file, BitmapSource image, Action<ConvertRequest> submit)
         {
             Title = "서명 추출";
             Width = 750;
-            Height = 540;
+            Height = 570;
             MinWidth = 550;
-            MinHeight = 430;
+            MinHeight = 460;
             Ui.Prepare(this);
 
             double scale = Math.Min(1, 650.0 / Math.Max(image.PixelWidth, image.PixelHeight));
@@ -43,11 +46,15 @@ namespace Fanak
             bottom.Children.Add(label);
             bottom.Children.Add(_threshold);
             bottom.Children.Add(Ui.Hint("값을 낮추면 종이의 회색 그림자가 더 많이 제거됩니다. 서명이 옅어지면 값을 높이세요."));
+            bottom.Children.Add(_trim);
+            bottom.Children.Add(_emptyHint);
             var buttons = Ui.SaveCancelButtons(() =>
             {
-                submit(new ConvertRequest { Files = new[] { file }, Format = Converter.SignatureAction, SignatureThreshold = (int)_threshold.Value });
+                if (_preview.Source == null) return;
+                submit(new ConvertRequest { Files = new[] { file }, Format = Converter.SignatureAction, SignatureThreshold = (int)_threshold.Value, TrimSignature = _trim.IsChecked == true });
                 Close();
             }, Close);
+            _save = (Button)buttons.Children[0];
             buttons.Margin = new Thickness(0, 14, 0, 0);
             bottom.Children.Add(buttons);
             DockPanel.SetDock(bottom, Dock.Bottom);
@@ -65,6 +72,8 @@ namespace Fanak
             Content = root;
 
             _threshold.ValueChanged += (s, e) => UpdatePreview();
+            _trim.Checked += (s, e) => UpdatePreview();
+            _trim.Unchecked += (s, e) => UpdatePreview();
             UpdatePreview();
         }
 
@@ -93,7 +102,9 @@ namespace Fanak
         private void UpdatePreview()
         {
             _value.Text = ((int)_threshold.Value).ToString();
-            _preview.Source = SignatureImage.RemoveBackground(_sample, (int)_threshold.Value, CancellationToken.None);
+            _preview.Source = SignatureImage.RemoveBackground(_sample, (int)_threshold.Value, _trim.IsChecked == true, CancellationToken.None);
+            _save.IsEnabled = _preview.Source != null;
+            _emptyHint.Visibility = _save.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 }

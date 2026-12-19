@@ -100,6 +100,7 @@ namespace Fanak
                 {
                     if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out request.SignatureThreshold)) { Log.Write("서명 배경 기준이 올바르지 않습니다."); return 1; }
                 }
+                else if (args[i] == "--keep-canvas") request.TrimSignature = false;
                 else files.Add(args[i]);
             }
             request.Files = files.ToArray();

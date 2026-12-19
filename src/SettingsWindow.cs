@@ -17,7 +17,7 @@ namespace Fanak
         public const int GeneralTab = 0;
         public const int GuideTab = 1;
         private const int MaxHotkeyKeys = 3;
-        private const string Version = "261219 ver 1.2";
+        private const string Version = "261219 ver 1.2.1";
 
         private readonly AppSettings _settings;
         private readonly Action _changed;
@@ -276,7 +276,7 @@ namespace Fanak
                 { "PDF 압축", "무손실, 균형, 최소 용량 중 선택하여 PDF 용량을 줄입니다." },
                 { "PDF → 이미지", "페이지마다 이미지 파일 하나로 저장합니다." },
                 { "자르기", "창에서 영역을 지정해 저장합니다. 이미지 한 장일 때 쓸 수 있습니다." },
-                { "서명 추출", "이미지 한 장의 흰 종이 배경을 조절하여 투명 PNG로 저장합니다." },
+                { "서명 추출", "흰 종이 배경을 제거하고 투명 여백을 자동으로 잘라 투명 PNG로 저장합니다." },
                 { "DPI", "값을 바꿔 저장한 뒤, 저장된 파일을 다시 읽어 확인합니다." },
                 { "MD 변환", "Word, PowerPoint, Excel, 한글(.hwp, .hwpx 등), PDF, 텍스트(.txt, .csv, .html, .rtf 등)를 Markdown으로 저장합니다. 그림은 옆 폴더에 담습니다. 스캔한 PDF는 글자 인식으로 읽습니다." },
                 { "문서 → PDF", "Word, PowerPoint, Excel, 한글, 텍스트(.txt, .html, .rtf) 파일을 PDF로 저장합니다. 해당 프로그램이 설치된 PC에서만 쓸 수 있으며, 한글 파일은 열린 한글 창을 닫은 뒤 변환합니다." },
