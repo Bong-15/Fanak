@@ -21,19 +21,24 @@ namespace Fanak
             try
             {
                 string ext = Path.GetExtension(source).TrimStart('.').ToLowerInvariant();
+#if !FANAK_PORTABLE
                 if (ext == "pdf")
                 {
                     // Windows.Data.Pdf blocks on async calls, which must not happen on the STA conversion thread.
                     Task.Run(() => new PdfToMd(source, doc, images).Run()).GetAwaiter().GetResult();
                 }
-                else if (HangulFile.Exts.Contains(ext))
+                else
+#endif
+                if (HangulFile.Exts.Contains(ext))
                 {
                     HangulFile.Read(source, doc, images);
                 }
+#if !FANAK_PORTABLE
                 else if (TextDocs.IsTextExt(ext))
                 {
                     TextDocs.Read(source, ext, doc, images);
                 }
+#endif
                 else
                 {
                     ReadPackage(source, ext, doc, images);
@@ -352,6 +357,12 @@ namespace Fanak
             if (ViewableExts.Contains(ext)) return Save(data, ext);
             try
             {
+#if FANAK_PORTABLE && NET8_0_OR_GREATER
+                byte[] png = PortableImage.ToPng(data, ext);
+                if (png != null) return Save(png, "png");
+                Log.Write("문서 속 그림을 변환하지 못함: " + entryName);
+                return null;
+#else
                 using (var input = new MemoryStream(data))
                 using (System.Drawing.Image picture = System.Drawing.Image.FromStream(input))
                 using (var bitmap = new System.Drawing.Bitmap(picture))
@@ -360,6 +371,7 @@ namespace Fanak
                     bitmap.Save(output, System.Drawing.Imaging.ImageFormat.Png);
                     return Save(output.ToArray(), "png");
                 }
+#endif
             }
             catch (ArgumentException ex)
             {

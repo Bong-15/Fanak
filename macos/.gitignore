@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+.venv/
+fanak-markdown
+fanak-markdown.exe
+fanak-ocr
+*.spec
+build/
+dist/
+markdown/bin/
+markdown/obj/
