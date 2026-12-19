@@ -40,8 +40,17 @@ namespace Fanak
         public long CompressionAfter;
         public int SignatureThreshold = 220;
         public bool TrimSignature = true;
+        public string SignatureFile;
+        public PdfSignaturePlacement[] SignaturePlacements;
         public CancellationToken Cancel;
         public Action<string, int, int> FileStarted;
+    }
+
+    internal sealed class PdfSignPreview
+    {
+        public BitmapSource Image;
+        public int PageCount;
+        public double Width, Height;
     }
 
     // WIC handles images, Windows.Data.Pdf reads pages, and QPDF processes PDF files.
@@ -53,6 +62,7 @@ namespace Fanak
         public const string PageEditAction = "PDFEDIT";
         public const string CompressAction = "COMPRESS";
         public const string SignatureAction = "SIGNATURE";
+        public const string PdfSignAction = "PDFSIGN";
         public const string KeepFormat = "ORIGINAL";
         public const int MinDpi = 1;
         public const int MaxDpi = 2400;
@@ -116,6 +126,7 @@ namespace Fanak
             if (action == PageEditAction) return "페이지 편집";
             if (action == CompressAction) return "PDF 압축";
             if (action == SignatureAction) return "서명 추출";
+            if (action == PdfSignAction) return "서명 삽입";
             return action;
         }
 
@@ -154,7 +165,11 @@ namespace Fanak
             {
                 string own = NormalizeFormat(Ext(files[0]));
                 plan.Formats.RemoveAll(f => f == own);
-                if (kinds[0] == FileKind.Pdf) plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PageEditAction);
+                if (kinds[0] == FileKind.Pdf)
+                {
+                    plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PageEditAction);
+                    plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PdfSignAction);
+                }
                 if (kinds[0] == FileKind.Image) plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), SignatureAction);
             }
             else
@@ -162,6 +177,8 @@ namespace Fanak
                 plan.Formats.Remove(CropAction);
                 if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
                     plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), MergeAction);
+                if (files.Count == 2 && kinds.Count == 2 && kinds.Contains(FileKind.Pdf) && kinds.Contains(FileKind.Image))
+                    plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PdfSignAction);
             }
             if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
                 plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), CompressAction);
@@ -209,7 +226,7 @@ namespace Fanak
                 return outputs;
             }
 
-            if (format == PageEditAction && request.Files.Length != 1)
+            if ((format == PageEditAction || format == PdfSignAction) && request.Files.Length != 1)
             {
                 onFailure(request.Files.FirstOrDefault() ?? "PDF 페이지 편집", new ArgumentException("PDF 한 개를 선택해 주세요."));
                 return outputs;
@@ -239,6 +256,7 @@ namespace Fanak
                     FileKind kind = KindOf(file);
                     if (kind == FileKind.Unknown) throw new NotSupportedException("지원하지 않는 파일 형식입니다.");
                     if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
+                    else if (format == PdfSignAction) outputs.Add(PdfOperations.Sign(file, request.SignatureFile, request.SignaturePlacements, request.Cancel));
                     else if (format == CompressAction)
                     {
                         long before = new FileInfo(file).Length;
@@ -611,6 +629,24 @@ namespace Fanak
             }
         }
 
+        internal static PdfSignPreview ReadPdfSignPreview(string source, int number, CancellationToken cancel)
+        {
+            StorageFile file = Wait(StorageFile.GetFileFromPathAsync(Path.GetFullPath(source)));
+            PdfDocument document = Wait(PdfDocument.LoadFromFileAsync(file));
+            cancel.ThrowIfCancellationRequested();
+            if (number < 1 || number > document.PageCount) throw new ArgumentException("PDF 페이지 번호가 올바르지 않습니다.");
+            using (PdfPage page = document.GetPage((uint)(number - 1)))
+            {
+                double width = page.Size.Width, height = page.Size.Height;
+                if (width <= 0 || height <= 0) throw new InvalidDataException("PDF 페이지 크기가 올바르지 않습니다.");
+                double scale = 1600 / Math.Max(width, height);
+                BitmapSource image = RenderPageBitmap(page, (uint)Math.Max(1, Math.Round(width * scale)), (uint)Math.Max(1, Math.Round(height * scale)), 96);
+                image.Freeze();
+                cancel.ThrowIfCancellationRequested();
+                return new PdfSignPreview { Image = image, PageCount = checked((int)document.PageCount), Width = width, Height = height };
+            }
+        }
+
         private static BitmapSource RenderPageBitmap(PdfPage page, uint width, uint height, int dpi)
         {
             using (var memory = new InMemoryRandomAccessStream())
@@ -763,7 +799,11 @@ namespace Fanak
             int stride = rgb.PixelWidth * 3;
             var pixels = new byte[stride * rgb.PixelHeight];
             rgb.CopyPixels(pixels, stride, 0);
+            return ZlibBytes(pixels);
+        }
 
+        internal static byte[] ZlibBytes(byte[] pixels)
+        {
             uint a = 1, b = 0;
             foreach (byte value in pixels)
             {

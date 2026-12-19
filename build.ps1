@@ -21,6 +21,7 @@ $refs = @(
     "$fw\System.Management.dll",
     "$fw\System.Xml.dll",
     "$fw\System.Xml.Linq.dll",
+    "$fw\System.Web.Extensions.dll",
     "$fw\System.Runtime.WindowsRuntime.dll",
     "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Runtime\v4.0_4.0.0.0__b03f5f7f11d50a3a\System.Runtime.dll",
     "$env:WINDIR\System32\WinMetadata\Windows.Data.winmd",

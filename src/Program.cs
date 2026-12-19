@@ -68,6 +68,7 @@ namespace Fanak
         {
             var request = new ConvertRequest { Format = args[1] };
             var files = new List<string>();
+            var signatures = new List<PdfSignaturePlacement>();
             for (int i = 2; i < args.Length; i++)
             {
                 if (args[i] == "--dpi" && i + 1 < args.Length) request.Dpi = int.Parse(args[++i], CultureInfo.InvariantCulture);
@@ -101,9 +102,24 @@ namespace Fanak
                     if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out request.SignatureThreshold)) { Log.Write("서명 배경 기준이 올바르지 않습니다."); return 1; }
                 }
                 else if (args[i] == "--keep-canvas") request.TrimSignature = false;
+                else if (args[i] == "--signature" && i + 1 < args.Length) request.SignatureFile = args[++i];
+                else if (args[i] == "--placement" && i + 1 < args.Length)
+                {
+                    try
+                    {
+                        string[] parts = args[++i].Split(',');
+                        if (parts.Length != 5) throw new FormatException();
+                        signatures.Add(new PdfSignaturePlacement { Page = int.Parse(parts[0], CultureInfo.InvariantCulture),
+                            X = double.Parse(parts[1], CultureInfo.InvariantCulture), Y = double.Parse(parts[2], CultureInfo.InvariantCulture),
+                            Width = double.Parse(parts[3], CultureInfo.InvariantCulture), Height = double.Parse(parts[4], CultureInfo.InvariantCulture) });
+                    }
+                    catch (FormatException) { Log.Write("PDF 서명 위치가 올바르지 않습니다."); return 1; }
+                    catch (OverflowException) { Log.Write("PDF 서명 위치가 올바르지 않습니다."); return 1; }
+                }
                 else files.Add(args[i]);
             }
             request.Files = files.ToArray();
+            request.SignaturePlacements = signatures.ToArray();
 
             int failures = 0;
             try
@@ -333,6 +349,12 @@ namespace Fanak
             {
                 OpenImageEditor(files[0], "서명 추출", image => new SignatureWindow(files[0], image, Submit));
             }
+            else if (format == Converter.PdfSignAction)
+            {
+                string pdf = files.First(f => Converter.KindOf(f) == FileKind.Pdf);
+                string signature = files.FirstOrDefault(f => Converter.KindOf(f) == FileKind.Image);
+                new PdfSignWindow(pdf, signature, Submit).Show();
+            }
             else
             {
                 Submit(new ConvertRequest { Files = files, Format = format, PdfDpi = _settings.DefaultDpi });
@@ -349,6 +371,7 @@ namespace Fanak
                 case Converter.PageEditAction: title = request.ExtractPages ? "PDF 페이지 추출 중" : "PDF 페이지 편집 중"; break;
                 case Converter.CompressAction: title = "PDF 압축 중"; break;
                 case Converter.SignatureAction: title = "서명 추출 중"; break;
+                case Converter.PdfSignAction: title = "PDF 서명 삽입 중"; break;
                 default: title = request.Format + "로 변환 중"; break;
             }
             if (_pending == 0)

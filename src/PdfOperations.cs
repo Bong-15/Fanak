@@ -59,6 +59,27 @@ namespace Fanak
             return Run(source, arguments, "_압축", "PDF 압축", cancel, true);
         }
 
+        internal static string Sign(string file, string signature, PdfSignaturePlacement[] placements, CancellationToken cancel)
+        {
+            string source = ValidatePdf(file);
+            if (string.IsNullOrEmpty(signature) || Converter.KindOf(signature) != FileKind.Image || !File.Exists(signature))
+                throw new ArgumentException("서명 이미지 파일을 선택해 주세요.");
+            if (placements == null || placements.Length == 0) throw new ArgumentException("PDF에 서명을 배치해 주세요.");
+            string metadata = Path.GetTempFileName();
+            string update = Path.GetTempFileName();
+            try
+            {
+                Execute(new[] { "--json=2", "--json-key=pages", "--json-key=qpdf", "--json-stream-data=none", source, metadata }, "PDF 정보 읽기", cancel);
+                PdfSignature.CreateUpdate(metadata, update, Converter.LoadUpright(signature), placements, cancel);
+                return Run(source, new[] { source, "--update-from-json=" + update, "--min-version=1.4" }, "_서명", "PDF 서명 삽입", cancel);
+            }
+            finally
+            {
+                Converter.TryDelete(metadata);
+                Converter.TryDelete(update);
+            }
+        }
+
         private static string ValidatePdf(string file)
         {
             string path = Path.GetFullPath(file);
@@ -69,17 +90,34 @@ namespace Fanak
 
         private static string Run(string source, IEnumerable<string> options, string suffix, string title, CancellationToken cancel, bool requireSmaller = false)
         {
-            string engine = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qpdf", "qpdf.exe");
-            if (!File.Exists(engine)) throw new FileNotFoundException("PDF 엔진(qpdf)이 없습니다. Fanak 배포 폴더를 다시 확인해 주세요.");
-
             // Publish the result only after QPDF has finished successfully. Use an argument file to
             // support many input files and avoid command-line quoting or length limits.
             string temporary = Path.Combine(Path.GetDirectoryName(source), ".fanak-" + Guid.NewGuid().ToString("N") + ".pdf");
+            try
+            {
+                Execute(options.Concat(new[] { temporary }), title, cancel);
+                if (!File.Exists(temporary)) throw new InvalidDataException(title + " 결과가 없습니다.");
+                cancel.ThrowIfCancellationRequested();
+                if (requireSmaller && new FileInfo(temporary).Length >= new FileInfo(source).Length)
+                    throw new InvalidOperationException("이 압축 옵션으로는 원본보다 용량을 줄일 수 없습니다.");
+                string output = Converter.UniquePath(source, suffix, "pdf");
+                File.Move(temporary, output);
+                return output;
+            }
+            finally
+            {
+                Converter.TryDelete(temporary);
+            }
+        }
+
+        private static void Execute(IEnumerable<string> options, string title, CancellationToken cancel)
+        {
+            string engine = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qpdf", "qpdf.exe");
+            if (!File.Exists(engine)) throw new FileNotFoundException("PDF 엔진(qpdf)이 없습니다. Fanak 배포 폴더를 다시 확인해 주세요.");
             string arguments = Path.GetTempFileName();
             try
             {
-                File.WriteAllLines(arguments, options.Concat(new[] { temporary }), new UTF8Encoding(false));
-
+                File.WriteAllLines(arguments, options, new UTF8Encoding(false));
                 cancel.ThrowIfCancellationRequested();
                 var startInfo = new ProcessStartInfo(engine, "\"@" + arguments + "\"")
                 {
@@ -95,22 +133,10 @@ namespace Fanak
                     process.WaitForExit();
                     string details = errors.GetAwaiter().GetResult().Trim();
                     cancel.ThrowIfCancellationRequested();
-                    if (process.ExitCode != 0 || !File.Exists(temporary))
-                        throw new InvalidDataException(title + "에 실패했습니다. " + details);
+                    if (process.ExitCode != 0) throw new InvalidDataException(title + "에 실패했습니다. " + details);
                 }
-
-                cancel.ThrowIfCancellationRequested();
-                if (requireSmaller && new FileInfo(temporary).Length >= new FileInfo(source).Length)
-                    throw new InvalidOperationException("이 압축 옵션으로는 원본보다 용량을 줄일 수 없습니다.");
-                string output = Converter.UniquePath(source, suffix, "pdf");
-                File.Move(temporary, output);
-                return output;
             }
-            finally
-            {
-                Converter.TryDelete(arguments);
-                Converter.TryDelete(temporary);
-            }
+            finally { Converter.TryDelete(arguments); }
         }
 
         private static void Stop(Process process)

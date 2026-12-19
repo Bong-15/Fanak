@@ -216,7 +216,7 @@ namespace Fanak
         {
             if (format == Converter.CropAction || format == Converter.DpiAction || format == Converter.SignatureAction) return MenuGroup.Tool;
             return format == "PDF" || format == "MD" || format == "DOCX" || format == "HWP" || format == "XLSX" ||
-                format == Converter.MergeAction || format == Converter.PageEditAction || format == Converter.CompressAction ? MenuGroup.Document : MenuGroup.Image;
+                format == Converter.MergeAction || format == Converter.PageEditAction || format == Converter.CompressAction || format == Converter.PdfSignAction ? MenuGroup.Document : MenuGroup.Image;
         }
 
         private static Brush RestBrush(string format)
@@ -305,6 +305,7 @@ namespace Fanak
             else if (_selected >= 0 && _formats[_selected] == Converter.PageEditAction) _centerText.Text = "PDF\n페이지 편집";
             else if (_selected >= 0 && _formats[_selected] == Converter.CompressAction) _centerText.Text = "PDF 압축";
             else if (_selected >= 0 && _formats[_selected] == Converter.SignatureAction) _centerText.Text = "서명 추출\n배경 제거";
+            else if (_selected >= 0 && _formats[_selected] == Converter.PdfSignAction) _centerText.Text = "PDF 서명\n위치 · 크기";
             else if (_selected >= 0) _centerText.Text = _formats[_selected] + "로 변환";
             else if (_files != null && _files.Length > 1) _centerText.Text = _files.Length + "개 파일\n놓으면 취소";
             else if (_files != null) _centerText.Text = Shorten(System.IO.Path.GetFileName(_files[0])) + "\n놓으면 취소";

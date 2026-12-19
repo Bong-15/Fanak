@@ -1,10 +1,10 @@
 # Fanak 변환기 (Fanak) 개발 문서
 
-탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, PDF 병합·편집·압축, 이미지 자르기, DPI 변경, 서명 배경 제거, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
+탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, PDF 병합·편집·압축, 이미지 자르기, DPI 변경, 서명 배경 제거·PDF 삽입, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
 
 **[최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** zip을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-현재 버전은 **261219 ver 1.2.1**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
+현재 버전은 **261219 ver 1.3**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 
 ## 빌드
 
@@ -29,6 +29,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - `src/ReorderListBox.cs`: PDF 병합 및 페이지 편집 목록의 드래그 순서 변경입니다.
 - `src/PdfOperations.cs`: 배포본에 들어 있는 [QPDF](https://github.com/qpdf/qpdf)를 실행해 PDF 페이지를 병합·편집·압축합니다.
 - `src/SignatureWindow.cs`, `src/SignatureImage.cs`: 서명 사진의 종이 배경을 투명하게 만들고 여백을 자동으로 자르는 창과 이미지 처리입니다.
+- `src/PdfSignWindow.cs`, `src/PdfSignature.cs`: PDF 페이지에서 서명 위치와 크기를 지정하고 투명 이미지 객체를 삽입합니다.
 - `src/Markdown.cs`: MD 변환의 입구와 공통 출력(서식, 표, 각주, 그림 폴더)입니다.
 - `src/OfficeReaders.cs`: `.docx`, `.pptx`, `.xlsx`, `.hwpx`를 읽습니다. 모두 XML을 담은 zip이라 해당 프로그램이 필요 없습니다.
 - `src/HwpReader.cs`: 나머지 한글 형식을 읽습니다. 확장자가 아니라 파일 첫 바이트로 HWP 5.0(`.hwp`, `.hwt`), HWP 3.x, HWPML(`.hml`, `.hwpml`), zip(`.hwpx`, `.hwtx`, `.owpml`)을 가립니다.
@@ -79,6 +80,12 @@ Fanak.exe --convert SIGNATURE --threshold 220 signature.jpg
 ```
 
 서명 추출은 기본적으로 바깥쪽 투명 여백을 자동으로 자릅니다. `--keep-canvas`를 붙이면 원본 픽셀 크기를 유지합니다.
+
+PDF에 서명 이미지를 삽입할 때는 `--placement` 뒤에 페이지 번호와 화면 왼쪽·위쪽부터의 위치, 너비, 높이를 0~1의 비율로 지정합니다. 여러 페이지에 넣을 때는 `--placement`를 반복합니다.
+
+```bash
+Fanak.exe --convert PDFSIGN --signature signature.png --placement 1,0.65,0.8,0.2,0.08 input.pdf
+```
 
 ## 알려진 제한
 
