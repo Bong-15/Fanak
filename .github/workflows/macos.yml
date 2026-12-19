@@ -40,7 +40,22 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Install dependencies
-        run: python -m pip install -r macos/requirements.txt pytest==9.2.0 pyinstaller==6.22.3
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then
+            prefix="$(brew --prefix openssl@3)"
+            if [ ! -f "$prefix/lib/libssl.a" ] || [ ! -f "$prefix/lib/libcrypto.a" ]; then
+              brew install openssl@3
+              prefix="$(brew --prefix openssl@3)"
+            fi
+            OPENSSL_STATIC=1 OPENSSL_DIR="$prefix" python -m pip install --no-cache-dir --no-binary cryptography cryptography==51.0.1
+            rust_extension="$(python -c 'from cryptography.hazmat.bindings import _rust; print(_rust.__file__)')"
+            otool -L "$rust_extension"
+            if otool -L "$rust_extension" | grep -E 'lib(ssl|crypto).*\.dylib'; then
+              echo 'Cryptography unexpectedly links dynamic OpenSSL libraries' >&2
+              exit 1
+            fi
+          fi
+          python -m pip install -r macos/requirements.txt cryptography==51.0.1 pytest==9.2.0 pyinstaller==6.22.3
       - name: Install LibreOffice for conversion tests
         run: |
           if [ ! -x /Applications/LibreOffice.app/Contents/MacOS/soffice ]; then
