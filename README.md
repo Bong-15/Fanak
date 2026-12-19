@@ -2,7 +2,9 @@
 
 탐색기에서 파일을 끌다가 키 하나를 누르면 원형 메뉴가 열리고, 이미지·PDF 변환, 이미지 크기 조절·압축·OCR·병합, PDF 병합·편집·압축, 이미지 자르기, DPI 변경, 서명 배경 제거·PDF 삽입, 문서 Markdown 변환을 할 수 있는 Windows 앱입니다.
 
-**[최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** zip을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
+**[Windows 최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** ZIP을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
+
+**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261220-macos-ver1.5)** Apple Silicon과 Intel용 앱을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
 
 현재 버전은 **261219 ver 1.5**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 

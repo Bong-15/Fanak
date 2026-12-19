@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>fanak-markdown</AssemblyName>
+    <DefineConstants>$(DefineConstants);FANAK_PORTABLE</DefineConstants>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Markdown.cs" Link="Markdown.cs" />
+    <Compile Include="../../src/OfficeReaders.cs" Link="OfficeReaders.cs" />
+    <Compile Include="../../src/HwpReader.cs" Link="HwpReader.cs" />
+    <Compile Include="../../src/Hwp3Codes.cs" Link="Hwp3Codes.cs" />
+  </ItemGroup>
+</Project>

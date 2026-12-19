@@ -1,0 +1,76 @@
+name: Build Fanak macOS
+
+on:
+  push:
+    branches: [macos]
+    paths:
+      - 'macos/**'
+      - 'src/Markdown.cs'
+      - 'src/OfficeReaders.cs'
+      - 'src/HwpReader.cs'
+      - 'src/Hwp3Codes.cs'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      FANAK_REQUIRE_OFFICE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install dependencies
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then
+            prefix="$(brew --prefix openssl@3)"
+            if [ ! -f "$prefix/lib/libssl.a" ] || [ ! -f "$prefix/lib/libcrypto.a" ]; then
+              brew install openssl@3
+              prefix="$(brew --prefix openssl@3)"
+            fi
+            OPENSSL_STATIC=1 OPENSSL_DIR="$prefix" python -m pip install --no-cache-dir --no-binary cryptography cryptography==51.0.1
+            rust_extension="$(python -c 'from cryptography.hazmat.bindings import _rust; print(_rust.__file__)')"
+            otool -L "$rust_extension"
+            if otool -L "$rust_extension" | grep -E 'lib(ssl|crypto).*\.dylib'; then
+              echo 'Cryptography unexpectedly links dynamic OpenSSL libraries' >&2
+              exit 1
+            fi
+          fi
+          python -m pip install -r macos/requirements.txt cryptography==51.0.1 pytest==9.2.0 pyinstaller==6.22.3
+      - name: Install LibreOffice for conversion tests
+        run: |
+          if [ ! -x /Applications/LibreOffice.app/Contents/MacOS/soffice ]; then
+            brew install --cask libreoffice
+          fi
+      - name: Build and test
+        run: bash macos/build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.arch }}
+          path: macos/build/test-results.xml
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fanak-macOS-${{ matrix.arch }}
+          path: macos/dist/Fanak_macOS_${{ matrix.arch }}_ver1.5.zip
+          if-no-files-found: error
