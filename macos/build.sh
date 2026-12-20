@@ -31,10 +31,17 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir --name Fanak \
   fanak.py
 
 python configure_bundle.py dist/Fanak.app
-cp README.md dist/Fanak.app/Contents/Resources/사용설명서.md
+# The bundle signature seals filenames as well as contents; use an ASCII guide name inside it.
+cp README.md dist/Fanak.app/Contents/Resources/Fanak-Guide.md
 cp THIRD_PARTY.md dist/Fanak.app/Contents/Resources/ThirdPartyLicenses/NOTICE.md
 codesign --force --deep --sign - dist/Fanak.app
-codesign --verify --deep --strict dist/Fanak.app
+verify_app() {
+  if ! codesign --verify --deep --strict "$1"; then
+    codesign --verify --deep --strict --verbose=4 "$1"
+    return 1
+  fi
+}
+verify_app dist/Fanak.app
 
 version="$(python -c 'from fanak_core import APP_VERSION; print(APP_VERSION)')"
 dmg="$PWD/dist/Fanak_macOS_arm64_ver${version}.dmg"
@@ -55,18 +62,22 @@ trap cleanup EXIT
 # A drag-to-Applications image preserves the app's executable permissions, framework links and signature.
 mkdir -p "$temporary/staging" "$mountpoint" "$temporary/installed"
 ditto dist/Fanak.app "$temporary/staging/Fanak.app"
+verify_app "$temporary/staging/Fanak.app"
 ln -s /Applications "$temporary/staging/Applications"
-hdiutil create -ov -volname "Fanak" -srcfolder "$temporary/staging" -fs HFS+ -format UDZO "$dmg"
+cp README.md "$temporary/staging/사용설명서.md"
+# APFS preserves filename normalization. HFS+ can change Unicode names and invalidate the app signature.
+hdiutil create -ov -volname "Fanak" -srcfolder "$temporary/staging" -fs APFS -format UDRW "$temporary/writable.dmg"
+hdiutil convert "$temporary/writable.dmg" -format UDZO -ov -o "$dmg"
 hdiutil verify "$dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
 mounted=true
 test "$(readlink "$mountpoint/Applications")" = /Applications
-codesign --verify --deep --strict "$mountpoint/Fanak.app"
+verify_app "$mountpoint/Fanak.app"
 
 # Exercise the actual app copied out of the disk image, as Finder does during installation.
 installed="$temporary/installed/Fanak.app"
 ditto "$mountpoint/Fanak.app" "$installed"
-codesign --verify --deep --strict "$installed"
+verify_app "$installed"
 python packaged_smoke.py "$installed/Contents/MacOS/Fanak"
 python - "$installed" <<'PY'
 import subprocess
