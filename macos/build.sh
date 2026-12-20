@@ -8,14 +8,13 @@ if [[ "$(uname -s)" != Darwin ]]; then
 fi
 
 machine="$(uname -m)"
-case "$machine" in
-  arm64) rid=osx-arm64 ;;
-  x86_64) rid=osx-x64 ;;
-  *) echo "Unsupported architecture: $machine" >&2; exit 1 ;;
-esac
+if [[ "$machine" != arm64 ]]; then
+  echo "Fanak macOS is distributed for Apple Silicon (arm64)." >&2
+  exit 1
+fi
 
 swiftc -O -target "${machine}-apple-macosx13.0" ocr.swift -o fanak-ocr
-dotnet publish markdown/PortableMarkdown.csproj -c Release -r "$rid" --self-contained true \
+dotnet publish markdown/PortableMarkdown.csproj -c Release -r osx-arm64 --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false \
   -o build/markdown
 cp build/markdown/fanak-markdown fanak-markdown
@@ -32,14 +31,61 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir --name Fanak \
   fanak.py
 
 python configure_bundle.py dist/Fanak.app
-cp README.md dist/Fanak.app/Contents/Resources/사용설명서.md
+# The bundle signature seals filenames as well as contents; use an ASCII guide name inside it.
+cp README.md dist/Fanak.app/Contents/Resources/Fanak-Guide.md
 cp THIRD_PARTY.md dist/Fanak.app/Contents/Resources/ThirdPartyLicenses/NOTICE.md
 codesign --force --deep --sign - dist/Fanak.app
-codesign --verify --deep --strict dist/Fanak.app
-
-python packaged_smoke.py dist/Fanak.app/Contents/MacOS/Fanak
+verify_app() {
+  if ! codesign --verify --deep --strict "$1"; then
+    codesign --verify --deep --strict --verbose=4 "$1"
+    return 1
+  fi
+}
+verify_app dist/Fanak.app
 
 version="$(python -c 'from fanak_core import APP_VERSION; print(APP_VERSION)')"
-archive="Fanak_macOS_${machine}_ver${version}.zip"
-ditto -c -k --sequesterRsrc --keepParent dist/Fanak.app "dist/$archive"
-shasum -a 256 "dist/$archive"
+dmg="$PWD/dist/Fanak_macOS_arm64_ver${version}.dmg"
+temporary="$(mktemp -d "${TMPDIR:-/tmp}/fanak-dmg.XXXXXX")"
+mountpoint="$temporary/mounted"
+mounted=false
+cleanup() {
+  if [[ "$mounted" == true ]] || grep -Fq " on $mountpoint " <<< "$(mount)"; then
+    if ! hdiutil detach "$mountpoint"; then
+      echo "The temporary disk image remains mounted at $mountpoint" >&2
+      return
+    fi
+  fi
+  rm -rf -- "$temporary"
+}
+trap cleanup EXIT
+
+# A drag-to-Applications image preserves the app's executable permissions, framework links and signature.
+mkdir -p "$temporary/staging" "$mountpoint" "$temporary/installed"
+ditto dist/Fanak.app "$temporary/staging/Fanak.app"
+verify_app "$temporary/staging/Fanak.app"
+ln -s /Applications "$temporary/staging/Applications"
+cp README.md "$temporary/staging/사용설명서.md"
+# APFS preserves filename normalization. HFS+ can change Unicode names and invalidate the app signature.
+hdiutil create -ov -volname "Fanak" -srcfolder "$temporary/staging" -fs APFS -format UDRW "$temporary/writable.dmg"
+hdiutil convert "$temporary/writable.dmg" -format UDZO -ov -o "$dmg"
+hdiutil verify "$dmg"
+hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
+mounted=true
+test "$(readlink "$mountpoint/Applications")" = /Applications
+verify_app "$mountpoint/Fanak.app"
+
+# Exercise the actual app copied out of the disk image, as Finder does during installation.
+installed="$temporary/installed/Fanak.app"
+ditto "$mountpoint/Fanak.app" "$installed"
+verify_app "$installed"
+python packaged_smoke.py "$installed/Contents/MacOS/Fanak"
+python - "$installed" <<'PY'
+import subprocess
+import sys
+
+subprocess.run(["/usr/bin/open", "-W", "-n", "-a", sys.argv[1], "--args", "--gui-smoke"], check=True, timeout=90)
+print("PASS: app copied from DMG launches via macOS Launch Services")
+PY
+hdiutil detach "$mountpoint"
+mounted=false
+shasum -a 256 "$dmg"

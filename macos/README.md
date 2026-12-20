@@ -1,16 +1,16 @@
-# Fanak macOS 1.5.1
+# Fanak macOS 1.5.2
 
-Mac용 Fanak입니다. Apple Silicon과 Intel Mac에서 각각 해당 CPU용 ZIP을 사용하세요. macOS 15 이상을 대상으로 빌드합니다.
+Mac용 Fanak입니다. Apple Silicon(M 시리즈), macOS 15 이상을 대상으로 빌드합니다.
 
 ## 설치 및 사용
 
-1. GitHub Releases에서 Mac에 맞는 ZIP을 내려받아 압축을 풉니다. `Fanak.app`을 응용 프로그램 폴더로 옮깁니다.
+1. GitHub Releases에서 `Fanak_macOS_arm64_ver1.5.2.dmg`를 내려받아 엽니다. 디스크 이미지 창에서 `Fanak.app`을 **Applications**(응용 프로그램) 아이콘으로 드래그합니다. 복사가 끝나면 디스크 이미지를 추출하고 응용 프로그램 폴더에서 Fanak을 실행합니다.
 2. Fanak을 실행하고 Finder에서 파일을 창으로 끌어오거나 파일 선택을 누릅니다. Dock의 Fanak 아이콘 위에 파일을 놓아 파일을 가져올 수도 있습니다.
 3. 이미지·PDF·문서 기능 중 활성화된 기능을 선택하고 저장합니다. 원본 파일을 유지하며 결과는 원본과 같은 폴더에 새 이름으로 저장됩니다.
 4. 메뉴 막대의 Fanak 아이콘으로 창을 열거나, Finder에서 파일을 끄는 도중 단축키 `⌘⇧F`(기본값)를 누르면 커서 근처의 원형 빠른 메뉴에 파일을 놓을 수 있습니다.
 5. 설정 → 메뉴 호출 키 → 변경을 누른 후 원하는 키 한 개 또는 최대 세 개를 동시에 누르고 놓으면 등록됩니다. 기본값 버튼으로 복원할 수 있습니다. Esc는 등록을 취소하며 Caps Lock, Fn/Globe 등 시스템 키는 제외됩니다. 새 단축키는 설정 저장 후 적용됩니다. 전역 단축키 사용에는 macOS의 입력 모니터링 권한이 필요할 수 있습니다.
 
-Mac용 앱은 Apple 개발자 인증서로 공증된 배포본이 아닌 경우 macOS가 첫 실행을 제한할 수 있습니다. 다운로드한 파일의 출처를 확인한 뒤 시스템 설정 → 개인정보 보호 및 보안에서 허용 여부를 결정할 수 있습니다.
+Fanak은 Apple 개발자 공증을 받지 않은 배포본입니다. macOS가 첫 실행 시 앱 확인 경고를 표시할 수 있으니 GitHub의 공식 배포 파일인지 확인하세요. [Apple의 앱 실행 안내](https://support.apple.com/ko-kr/102445)를 참고할 수 있습니다.
 
 ## 제공 기능
 
@@ -43,14 +43,8 @@ macOS의 Python 3.12, Xcode Command Line Tools, .NET 8 SDK를 설치한 뒤 이 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
-# Intel Mac은 OpenSSL과 Rust를 설치하고 cryptography를 정적으로 빌드합니다.
-if [ "$(uname -m)" = x86_64 ]; then
-  brew install openssl@3 rust
-  OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" \
-    python -m pip install --no-cache-dir --no-binary cryptography cryptography==51.0.1
-fi
 python -m pip install -r requirements.txt cryptography==51.0.1 pytest==9.2.0 pyinstaller==6.22.3
 bash build.sh
 ```
 
-`dist/Fanak.app`과 CPU별 ZIP이 생성됩니다. 빌드 도중 이미지·PDF·서명·문서·GUI 검사와 실제 Apple Vision OCR 검사, 패키징된 앱의 실행 및 변환 검사를 수행합니다. LibreOffice가 설치되면 문서 PDF 검사도 실행됩니다.
+`dist/Fanak.app`과 Apple Silicon용 DMG가 생성됩니다. 빌드 도중 이미지·PDF·서명·문서·GUI 검사와 실제 Apple Vision OCR 검사, DMG의 무결성·서명 검사, DMG에서 복사한 앱의 실행 및 변환 검사를 수행합니다. LibreOffice가 설치되면 문서 PDF 검사도 실행됩니다.
