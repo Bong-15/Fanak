@@ -1,6 +1,7 @@
 """Cross-platform and macOS-native regression checks for the desktop app."""
 import hashlib
 import io
+import json
 import os
 import sys
 from pathlib import Path
@@ -221,6 +222,117 @@ def test_document_pdf(tmp_path):
     assert core.pdf_page_count(docs.document_to_pdf(csv_file)) >= 1
 
 
+def test_hotkey_settings(tmp_path, monkeypatch):
+    from fanak_hotkeys import HotkeyKey, default_keys, hotkey_label, normalize_keys, saved_keys, serialize_keys
+    from fanak_ui import read_settings, save_settings
+
+    monkeypatch.setattr(core, "app_data", lambda: tmp_path)
+    for index in range(3):
+        (tmp_path / "settings.json").write_text(json.dumps({"hotkey_index": index, "dpi": 600, "notifications": False, "hotkey": True}), encoding="utf-8")
+        settings = read_settings()
+        assert saved_keys(settings) == default_keys(index)
+        assert settings["dpi"] == 600 and not settings["notifications"]
+    chord = normalize_keys((HotkeyKey(62, "right control"), HotkeyKey(50, "`"), HotkeyKey(0, "A")))
+    settings["hotkey_keys"] = serialize_keys(chord)
+    settings["hotkey"] = False
+    save_settings(settings)
+    restored = read_settings()
+    assert saved_keys(restored) == chord and not restored["hotkey"]
+    assert hotkey_label(chord) == "⌃ + A + `"
+    assert saved_keys({"hotkey_keys": [{"code": 53, "label": "Escape"}], "hotkey_index": 1}) == default_keys(1)
+    assert saved_keys({"hotkey_keys": "damaged"}) == default_keys()
+
+
+def test_drag_hotkey():
+    from fanak_hotkeys import DragHotkey
+
+    state = DragHotkey()
+    queries = []
+
+    def down():
+        queries.append(True)
+        return True
+
+    assert not state.check(False, (10, 10), lambda: True, down)
+    assert not state.check(True, (10, 10), lambda: True, down)
+    assert not state.check(True, (13, 13), lambda: True, down)
+    assert not queries
+    assert not state.check(True, (20, 20), lambda: False, down)
+    assert not queries
+    assert state.check(True, (20, 20), lambda: True, down)
+    assert not state.check(True, (25, 25), lambda: True, down)
+    assert len(queries) == 1
+    assert not state.check(False, (25, 25), lambda: True, down)
+    assert not state.check(True, (30, 30), lambda: True, down)
+    assert not state.check(True, (40, 40), lambda: True, lambda: False)
+    assert state.check(True, (40, 40), lambda: True, down)
+
+
+def test_hotkey_capture(qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+    from fanak_ui import HotkeyCaptureDialog, hotkey_field
+    from fanak_hotkeys import MODIFIER_FLAGS, default_keys, hotkey_label
+
+    def dialog():
+        result = HotkeyCaptureDialog()
+        result.show()
+        qt_app.processEvents()
+        return result
+
+    single = dialog()
+    QTest.keyClick(single, Qt.Key.Key_QuoteLeft)
+    assert single.result() == QDialog.DialogCode.Accepted and [key.code for key in single.result_keys] == [50]
+    assert hotkey_label(single.result_keys) == "`"
+    multi = dialog()
+    QTest.keyPress(multi, Qt.Key.Key_A)
+    QTest.keyPress(multi, Qt.Key.Key_B)
+    QTest.keyPress(multi, Qt.Key.Key_C)
+    QTest.keyRelease(multi, Qt.Key.Key_C)
+    assert [key.code for key in multi.result_keys] == [0, 8, 11]
+    invalid = dialog()
+    for key in (Qt.Key.Key_A, Qt.Key.Key_B, Qt.Key.Key_C, Qt.Key.Key_D):
+        QTest.keyPress(invalid, key)
+    QTest.keyRelease(invalid, Qt.Key.Key_D)
+    assert invalid.result_keys is None and invalid.isVisible()
+    QTest.keyClick(invalid, Qt.Key.Key_F9)
+    assert hotkey_label(invalid.result_keys) == "F9"
+    modified = dialog()
+    modified.record_press(54, "", MODIFIER_FLAGS[55])
+    modified.record_press(60, "", MODIFIER_FLAGS[55] | MODIFIER_FLAGS[56])
+    modified.record_press(50, "`", MODIFIER_FLAGS[55] | MODIFIER_FLAGS[56])
+    modified.record_release(50)
+    assert [key.code for key in modified.result_keys] == [55, 56, 50]
+    cancelled = dialog()
+    QTest.keyClick(cancelled, Qt.Key.Key_Escape)
+    assert cancelled.result() == QDialog.DialogCode.Rejected and cancelled.result_keys is None
+    field = hotkey_field(None, modified.result_keys)
+    from PySide6.QtWidgets import QPushButton
+    reset = next(item for item in field.findChildren(QPushButton) if item.text() == "기본값")
+    reset.click()
+    assert field.keys == default_keys()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Core Graphics and NSEvent require macOS")
+def test_native_hotkey(qt_app):
+    from AppKit import NSEvent, NSEventTypeKeyDown, NSEventTypeKeyUp, NSEventModifierFlagOption
+    from fanak_hotkeys import MacInput, key_binding
+    from fanak_ui import HotkeyCaptureDialog
+
+    native = MacInput()
+    assert isinstance(native.left_down(), bool) and isinstance(native.has_permission(), bool)
+    assert isinstance(native.chord_down((key_binding(58, ""), key_binding(0, "A"))), bool)
+    capture = HotkeyCaptureDialog()
+    capture.show()
+    qt_app.processEvents()
+    for event_type in (NSEventTypeKeyDown, NSEventTypeKeyUp):
+        event = NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+            event_type, (0.0, 0.0), NSEventModifierFlagOption, 0.0, 0, None, "a", "a", False, 0)
+        capture.native_event(event)
+    assert [key.code for key in capture.result_keys] == [58, 0]
+
+
 def test_gui(qt_app, tmp_path, monkeypatch):
     import fanak_ui
     def fail_on_dialog(_parent, exception):
@@ -234,6 +346,49 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     assert widget.action_buttons["IMGMERGE"].isEnabled()
     assert not widget.action_buttons["PDFSIGN"].isEnabled()
     assert widget.palette is not None
+    from fanak_hotkeys import key_binding, serialize_keys
+    from PySide6.QtCore import QPoint
+    widget.stop_hotkey()
+    widget.settings["hotkey_keys"] = serialize_keys((key_binding(50, "`"),))
+    widget.settings["hotkey"] = True
+    class Input:
+        pressed = False
+        held = False
+        finder = True
+        def left_down(self):
+            return self.pressed
+        def is_finder(self):
+            return self.finder
+        def chord_down(self, keys):
+            assert [key.code for key in keys] == [50]
+            return self.held
+    simulated = Input()
+    widget.native_input = simulated
+    widget.configure_hotkey()
+    widget.hotkey_timer.stop()
+    cursor = QPoint(30, 30)
+    class Cursor:
+        @staticmethod
+        def pos():
+            return cursor
+    monkeypatch.setattr(fanak_ui, "QCursor", Cursor)
+    opened = []
+    monkeypatch.setattr(widget.palette, "open_near_cursor", lambda: opened.append(True))
+    widget.poll_hotkey()
+    simulated.pressed = True
+    widget.poll_hotkey()
+    cursor.setX(80)
+    widget.poll_hotkey()
+    assert not opened
+    simulated.held = True
+    widget.poll_hotkey()
+    widget.poll_hotkey()
+    assert opened == [True]
+    simulated.pressed = False
+    widget.poll_hotkey()
+    widget.settings["hotkey"] = False
+    widget.configure_hotkey()
+    assert not widget.hotkey_timer.isActive()
     merge = ImageMergeDialog(widget, [a, b], 300)
     merge.list.setCurrentRow(1)
     merge.list.shift(-1)

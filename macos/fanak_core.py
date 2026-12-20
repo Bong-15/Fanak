@@ -20,7 +20,7 @@ import pypdfium2 as pdfium
 
 register_heif_opener()
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".jfif", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"}
 IMAGE_FORMATS = {"PNG": "png", "JPG": "jpg", "TIFF": "tiff", "BMP": "bmp", "GIF": "gif"}
 HWP_EXTS = {".hwp", ".hwt", ".hwpx", ".hwtx", ".owpml", ".hml", ".hwpml"}

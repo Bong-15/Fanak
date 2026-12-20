@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QThreadPool, QRunnable, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeyEvent, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -23,6 +23,10 @@ from PySide6.QtWidgets import (
 
 import fanak_core as core
 import fanak_documents as documents
+from fanak_hotkeys import (
+    DragHotkey, HotkeyKey, KEY_NAMES, MacInput, MODIFIER_CODES, MODIFIER_FLAGS,
+    default_keys, hotkey_label, key_binding, native_key_label, normalize_keys, saved_keys, serialize_keys,
+)
 
 
 def image_pixmap(image):
@@ -845,15 +849,176 @@ class OcrDialog(OptionsDialog):
         return self.text.toPlainText() if self.previewed else None
 
 
-HOTKEYS = [("⌘⇧F", "f", "Ctrl+Shift+F"), ("⌘⇧`", "`", "Ctrl+Shift+`"), ("⌘⇧G", "g", "Ctrl+Shift+G")]
+class HotkeyCaptureDialog(QDialog):
+    """Capture one simultaneous keyboard chord instead of a sequence of shortcuts."""
+
+    INSTRUCTIONS = "원하는 키를 함께 누른 뒤 놓으세요. 최대 3개까지 지정하며 Esc로 취소할 수 있습니다."
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("메뉴 호출 키 변경")
+        self.setModal(True)
+        self.setMinimumWidth(390)
+        self.result_keys = None
+        self.pressed = {}
+        self.invalid = False
+        self.monitor = None
+        self.filter_installed = False
+        layout = QVBoxLayout(self)
+        self.instructions = note(self.INSTRUCTIONS)
+        self.preview = QLabel("키를 눌러 주세요")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setStyleSheet("font-size: 20px; font-weight: 600; padding: 18px; background: white; border: 1px solid #cfd8e4; border-radius: 8px;")
+        layout.addWidget(self.instructions)
+        layout.addWidget(self.preview)
+        cancel = button("취소", self.reject)
+        cancel.setAutoDefault(False)
+        layout.addWidget(cancel, 0, Qt.AlignmentFlag.AlignRight)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.setFocus()
+        if not self.filter_installed:
+            QApplication.instance().installEventFilter(self)
+            self.filter_installed = True
+        # A native local monitor captures command, function and modifier keys before menu shortcuts or IME handling.
+        if sys.platform == "darwin" and QApplication.platformName() == "cocoa" and self.monitor is None:
+            from AppKit import NSEvent, NSEventMaskKeyDown, NSEventMaskKeyUp, NSEventMaskFlagsChanged
+            self.monitor = NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
+                NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged, self.native_event)
+
+    def hideEvent(self, event):
+        if self.monitor is not None:
+            from AppKit import NSEvent
+            NSEvent.removeMonitor_(self.monitor)
+            self.monitor = None
+        if self.filter_installed:
+            QApplication.instance().removeEventFilter(self)
+            self.filter_installed = False
+        super().hideEvent(event)
+
+    def native_event(self, event):
+        if not self.isVisible():
+            return event
+        from AppKit import NSEventTypeKeyDown, NSEventTypeKeyUp, NSEventTypeFlagsChanged
+
+        code, flags = int(event.keyCode()), int(event.modifierFlags())
+        event_type = event.type()
+        if event_type == NSEventTypeFlagsChanged:
+            group = MODIFIER_CODES.get(code, code)
+            if group not in MODIFIER_FLAGS:
+                self.record_press(code, "", flags)
+            elif flags & MODIFIER_FLAGS[group]:
+                self.record_press(code, "", flags)
+            else:
+                self.record_release(code)
+        elif event_type == NSEventTypeKeyDown and not event.isARepeat():
+            self.record_press(code, native_key_label(code, str(event.charactersIgnoringModifiers() or "")), flags)
+        elif event_type == NSEventTypeKeyUp:
+            self.record_release(code)
+        # Do not execute captured keys as application or menu commands.
+        return None
+
+    def eventFilter(self, watched, event):
+        if not self.isVisible() or event.type() not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            return super().eventFilter(watched, event)
+        event.accept()
+        if event.type() == QEvent.Type.ShortcutOverride or event.isAutoRepeat():
+            return True
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self.reject()
+            return True
+        if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
+            code, flags = int(event.nativeVirtualKey()), int(event.nativeModifiers())
+            label = native_key_label(code, event.text())
+        else:
+            # This also allows the offscreen development interface to exercise the same capture rules.
+            names = {name: code for code, name in KEY_NAMES.items()}
+            key_names = {Qt.Key.Key_Control: (55, "⌘"), Qt.Key.Key_Meta: (59, "⌃"), Qt.Key.Key_Shift: (56, "⇧"),
+                         Qt.Key.Key_Alt: (58, "⌥"), Qt.Key.Key_CapsLock: (57, "Caps Lock"), Qt.Key.Key_Backspace: (51, "Delete"),
+                         Qt.Key.Key_Delete: (117, "Forward Delete"), Qt.Key.Key_QuoteLeft: (50, "`"), Qt.Key.Key_Left: (123, "←"),
+                         Qt.Key.Key_Right: (124, "→"), Qt.Key.Key_Down: (125, "↓"), Qt.Key.Key_Up: (126, "↑")}
+            label = QKeySequence(key).toString(QKeySequence.SequenceFormat.PortableText)
+            code, label = key_names.get(key, (names.get(label, -1), label))
+            flags = 0
+            modifiers = event.modifiers()
+            for qt_flag, code_flag in ((Qt.KeyboardModifier.ControlModifier, 55), (Qt.KeyboardModifier.ShiftModifier, 56),
+                                       (Qt.KeyboardModifier.AltModifier, 58), (Qt.KeyboardModifier.MetaModifier, 59)):
+                if modifiers & qt_flag:
+                    flags |= MODIFIER_FLAGS[code_flag]
+        if event.type() == QEvent.Type.KeyPress:
+            self.record_press(code, label, flags)
+        else:
+            self.record_release(code)
+        return True
+
+    def record_press(self, code, label, flags=0):
+        if code == 53:
+            self.reject()
+            return
+        if self.invalid:
+            return
+        try:
+            for modifier, flag in MODIFIER_FLAGS.items():
+                if flags & flag:
+                    self.pressed[modifier] = key_binding(modifier, "")
+            key = key_binding(code, label)
+            self.pressed[key.code] = key
+            keys = normalize_keys(self.pressed.values())
+        except ValueError as exc:
+            self.pressed.clear()
+            self.invalid = True
+            self.instructions.setText(str(exc) + " 키를 놓고 다시 입력하세요.")
+            self.preview.setText("다시 입력")
+            return
+        self.instructions.setText(self.INSTRUCTIONS)
+        self.preview.setText(hotkey_label(keys))
+
+    def record_release(self, _code):
+        if self.invalid:
+            self.invalid = False
+            self.instructions.setText(self.INSTRUCTIONS)
+            self.preview.setText("키를 눌러 주세요")
+        elif MODIFIER_CODES.get(_code, _code) in self.pressed:
+            self.result_keys = normalize_keys(self.pressed.values())
+            self.accept()
+
+
+def hotkey_field(parent, keys):
+    """Keep capture edits local to the settings dialog until the user saves."""
+    container = QWidget(parent)
+    layout = QHBoxLayout(container)
+    layout.setContentsMargins(0, 0, 0, 0)
+    container.keys = keys
+    display = QLabel(hotkey_label(keys))
+    display.setObjectName("section")
+    display.setWordWrap(True)
+    layout.addWidget(display, 1)
+
+    def assign(keys):
+        container.keys = keys
+        display.setText(hotkey_label(keys))
+
+    def capture():
+        dialog = HotkeyCaptureDialog(parent)
+        if dialog.exec() and dialog.result_keys is not None:
+            assign(dialog.result_keys)
+
+    layout.addWidget(button("변경", capture))
+    layout.addWidget(button("기본값", lambda: assign(default_keys())))
+    return container
 
 
 def read_settings():
     try:
         data = json.loads((core.app_data() / "settings.json").read_text(encoding="utf-8"))
-        return {"dpi": max(1, min(2400, int(data.get("dpi", 300)))), "notifications": bool(data.get("notifications", True)), "hotkey": bool(data.get("hotkey", True)), "hotkey_index": max(0, min(len(HOTKEYS) - 1, int(data.get("hotkey_index", 0))))}
+        if not isinstance(data, dict):
+            raise ValueError("설정 형식이 올바르지 않습니다.")
+        return {"dpi": max(1, min(2400, int(data.get("dpi", 300)))), "notifications": bool(data.get("notifications", True)), "hotkey": bool(data.get("hotkey", True)), "hotkey_keys": serialize_keys(saved_keys(data))}
     except (OSError, ValueError, TypeError):
-        return {"dpi": 300, "notifications": True, "hotkey": True, "hotkey_index": 0}
+        return {"dpi": 300, "notifications": True, "hotkey": True, "hotkey_keys": serialize_keys(default_keys())}
 
 
 def save_settings(data):
@@ -896,8 +1061,18 @@ class FanakWindow(QMainWindow):
         self.hotkey_monitor = None
         self.palette = QuickDropPalette()
         self.palette.dropped.connect(self.quick_drop)
-        self.local_shortcut = QShortcut(self)
-        self.local_shortcut.activated.connect(self.palette.open_near_cursor)
+        self.drag_hotkey = DragHotkey()
+        self.native_input = None
+        self.hotkey_timer = QTimer(self)
+        self.hotkey_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.hotkey_timer.setInterval(25)
+        self.hotkey_timer.timeout.connect(self.poll_hotkey)
+        QApplication.instance().aboutToQuit.connect(self.stop_hotkey)
+        try:
+            if sys.platform == "darwin":
+                self.native_input = MacInput()
+        except (OSError, AttributeError):
+            pass
         self.setAcceptDrops(True)
         self.build()
         self.build_menu()
@@ -1010,27 +1185,34 @@ class FanakWindow(QMainWindow):
             self.tray.show()
 
     def configure_hotkey(self):
-        _title, key, shortcut = HOTKEYS[self.settings["hotkey_index"]]
-        self.local_shortcut.setKey(QKeySequence(shortcut))
-        self.local_shortcut.setEnabled(self.settings["hotkey"])
-        if sys.platform != "darwin":
+        self.stop_hotkey()
+        self.registered_keys = saved_keys(self.settings)
+        if not self.settings["hotkey"] or self.native_input is None:
             return
-        try:
-            from AppKit import NSEvent, NSEventMaskKeyDown, NSEventModifierFlagCommand, NSEventModifierFlagShift
-            if self.hotkey_monitor is not None:
-                NSEvent.removeMonitor_(self.hotkey_monitor)
-                self.hotkey_monitor = None
-            if not self.settings["hotkey"]:
-                return
+        self.hotkey_timer.start()
+        # Native mouse events wake the monitor promptly during Finder drag tracking.
+        # The timer also handles holding a chord before starting the drag.
+        if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
+            from AppKit import NSEvent, NSEventMaskLeftMouseDown, NSEventMaskLeftMouseDragged, NSEventMaskLeftMouseUp
+            self.hotkey_monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+                NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp,
+                lambda _event: self.poll_hotkey())
 
-            def key_event(event):
-                flags = int(event.modifierFlags())
-                if (flags & NSEventModifierFlagCommand and flags & NSEventModifierFlagShift and str(event.charactersIgnoringModifiers()).lower() in (key, "~" if key == "`" else key)):
-                    QTimer.singleShot(0, self.palette.open_near_cursor)
+    def stop_hotkey(self):
+        self.hotkey_timer.stop()
+        self.drag_hotkey.reset()
+        if self.hotkey_monitor is not None:
+            from AppKit import NSEvent
+            NSEvent.removeMonitor_(self.hotkey_monitor)
+            self.hotkey_monitor = None
 
-            self.hotkey_monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(NSEventMaskKeyDown, key_event)
-        except ImportError:
-            pass
+    def poll_hotkey(self):
+        if not self.settings["hotkey"] or self.native_input is None:
+            return
+        position = QCursor.pos()
+        if self.drag_hotkey.check(self.native_input.left_down(), (position.x(), position.y()), self.native_input.is_finder,
+                                  lambda: self.native_input.chord_down(self.registered_keys)):
+            self.palette.open_near_cursor()
 
     def closeEvent(self, event):
         if self.tray is not None and self.tray.isVisible():
@@ -1308,24 +1490,44 @@ class FanakWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.outputs[0]).parent)))
 
     def open_settings(self):
-        dialog = OptionsDialog(self, "Fanak 설정", "기본 DPI와 메뉴 표시 방식을 지정하세요. 전역 단축키는 macOS 입력 모니터링 권한이 필요할 수 있습니다.")
+        dialog = OptionsDialog(self, "Fanak 설정", "기본 DPI와 메뉴 호출 키를 지정하세요. Finder에서 파일을 끌면서 등록한 키를 함께 누르면 원형 메뉴가 열립니다.")
         dpi = spin(1, 2400, self.settings["dpi"])
         notifications = QCheckBox("완료 알림")
         notifications.setChecked(self.settings["notifications"])
         hotkey = QCheckBox("전역 단축키 사용")
         hotkey.setChecked(self.settings["hotkey"])
-        hotkey_select = combo([(item[0], index) for index, item in enumerate(HOTKEYS)])
-        hotkey_select.setCurrentIndex(self.settings["hotkey_index"])
+        hotkey_select = hotkey_field(dialog, saved_keys(self.settings))
+        hotkey_select.setEnabled(hotkey.isChecked())
+        hotkey.toggled.connect(hotkey_select.setEnabled)
         autostart = QCheckBox("로그인 시 Fanak 실행")
         autostart.setChecked(launch_agent_path().exists())
         autostart.setEnabled(sys.platform == "darwin" and getattr(sys, "frozen", False))
         for title, field in (("기본 DPI", dpi), ("", notifications), ("", hotkey), ("메뉴 호출 키", hotkey_select), ("", autostart)):
             dialog.form.addRow(title, field)
+        dialog.layout.addWidget(note("키는 한 개부터 최대 세 개까지 직접 지정할 수 있습니다. Esc는 키 등록을 취소합니다."))
+        if self.native_input is not None:
+            permission = note("")
+
+            def refresh_permission():
+                permission.setText("입력 모니터링 권한이 허용되어 있습니다." if self.native_input.has_permission() else
+                                   "단축키가 동작하지 않으면 시스템 설정 → 개인정보 보호 및 보안 → 입력 모니터링에서 Fanak을 허용해 주세요.")
+
+            def request_permission():
+                if not self.native_input.has_permission():
+                    self.native_input.request_permission()
+                refresh_permission()
+
+            refresh_permission()
+            dialog.layout.addWidget(permission)
+            dialog.layout.addWidget(button("입력 권한 확인", request_permission))
         dialog.finish()
-        if dialog.exec():
-            self.settings.update(dpi=dpi.value(), notifications=notifications.isChecked(), hotkey=hotkey.isChecked(), hotkey_index=hotkey_select.currentData())
-            guarded(self, lambda: save_settings(self.settings))
-            guarded(self, lambda: configure_autostart(autostart.isChecked()))
+        self.stop_hotkey()
+        try:
+            if dialog.exec():
+                self.settings.update(dpi=dpi.value(), notifications=notifications.isChecked(), hotkey=hotkey.isChecked(), hotkey_keys=serialize_keys(hotkey_select.keys))
+                guarded(self, lambda: save_settings(self.settings))
+                guarded(self, lambda: configure_autostart(autostart.isChecked()))
+        finally:
             self.configure_hotkey()
 
 
@@ -1380,5 +1582,19 @@ def run_gui(paths=None, smoke=False):
     window.add_files(list(paths or []) + app.pending)
     window.show()
     if smoke:
-        QTimer.singleShot(500, app.quit)
+        app.processEvents()
+        capture = HotkeyCaptureDialog(window)
+        capture.show()
+        app.processEvents()
+        if sys.platform == "darwin":
+            if window.native_input is None:
+                raise RuntimeError("Core Graphics keyboard state API is unavailable")
+            if QApplication.platformName() == "cocoa" and capture.monitor is None:
+                raise RuntimeError("Native key-capture monitor is unavailable")
+        for event_type in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            event = QKeyEvent(event_type, Qt.Key.Key_F9, Qt.KeyboardModifier.NoModifier, 0, 101, 0, "")
+            QApplication.sendEvent(capture, event)
+        if not capture.result_keys or [key.code for key in capture.result_keys] != [101]:
+            raise RuntimeError("Packaged shortcut capture failed")
+        QTimer.singleShot(100, app.quit)
     return app.exec()
