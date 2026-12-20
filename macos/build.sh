@@ -39,6 +39,7 @@ codesign --verify --deep --strict dist/Fanak.app
 
 python packaged_smoke.py dist/Fanak.app/Contents/MacOS/Fanak
 
-archive="Fanak_macOS_${machine}_ver1.5.zip"
+version="$(python -c 'from fanak_core import APP_VERSION; print(APP_VERSION)')"
+archive="Fanak_macOS_${machine}_ver${version}.zip"
 ditto -c -k --sequesterRsrc --keepParent dist/Fanak.app "dist/$archive"
 shasum -a 256 "dist/$archive"

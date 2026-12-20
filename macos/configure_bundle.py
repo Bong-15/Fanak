@@ -4,13 +4,14 @@ import plistlib
 import shutil
 import sys
 from pathlib import Path
+from fanak_core import APP_VERSION
 
 
 def configure(bundle):
     info_file = bundle / "Contents" / "Info.plist"
     with info_file.open("rb") as stream:
         info = plistlib.load(stream)
-    version = "1.5.0"
+    version = APP_VERSION
     info.update(
         CFBundleDisplayName="Fanak", CFBundleShortVersionString=version, CFBundleVersion=version,
         LSApplicationCategoryType="public.app-category.utilities", NSHighResolutionCapable=True,
