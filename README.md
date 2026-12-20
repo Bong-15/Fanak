@@ -4,7 +4,7 @@
 
 **[Windows 최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** ZIP을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261220-macos-ver1.5.1)** Apple Silicon과 Intel용 앱을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
+**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261220-macos-ver1.5.2)** Apple Silicon(M 시리즈)용 DMG 설치 파일을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
 
 현재 버전은 **261219 ver 1.5**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
 
