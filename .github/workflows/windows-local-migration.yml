@@ -1,0 +1,63 @@
+name: Fanak Windows synced_folder migration test
+
+on:
+  push:
+    branches: [macos]
+    paths:
+      - '.github/workflows/windows-local-migration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-migration:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install release in a simulated linked folder
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'Fanak_1.6.3.zip'
+          Invoke-WebRequest -Uri 'https://github.com/Bong-15/Fanak/releases/download/261222-ver1.6.3/Fanak_261222_ver1.6.3.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4e7db386eabf5f09e010fc7828427ddc521a03cc168aab3614a32f86100e2239') { throw 'Release checksum mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'Fanak-source')
+          $source = Join-Path $env:RUNNER_TEMP 'Fanak-source/Fanak'
+          $link = Join-Path $env:RUNNER_TEMP 'Fanak-linked'
+          New-Item -ItemType Junction -Path $link -Target $source | Out-Null
+      - name: Migrate real published package to local AppData
+        shell: pwsh
+        run: |
+          $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+          $test = Join-Path $env:RUNNER_TEMP 'LocalMigrationSmoke.exe'
+          & (Join-Path $fw 'csc.exe') /nologo /target:exe /codepage:65001 /out:$test (Join-Path $PWD 'tools\LocalMigrationSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $source = Join-Path $env:RUNNER_TEMP 'Fanak-linked'
+          $original = (Get-FileHash (Join-Path $source 'Fanak.exe')).Hash
+          $local = Join-Path $env:LOCALAPPDATA 'Fanak\App'
+          $signatureDir = Join-Path $env:LOCALAPPDATA 'Fanak\Signatures'
+          New-Item -ItemType Directory -Path $signatureDir -Force | Out-Null
+          $marker = Join-Path $signatureDir 'migration-marker.png'
+          [IO.File]::WriteAllBytes($marker, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nXcAAAAASUVORK5CYII='))
+          $sigHash = (Get-FileHash $marker).Hash
+          & $test $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $local 'Fanak.exe'
+          $deadline = (Get-Date).AddSeconds(90)
+          do {
+            $process = Get-Process -Name Fanak -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $app}
+            if ($process -and (Get-Item -LiteralPath $app).VersionInfo.FileVersion -eq '1.6.3.0') { break }
+            Start-Sleep -Milliseconds 500
+          } until ((Get-Date) -gt $deadline)
+          if (-not $process) { throw 'Migrated app did not restart' }
+          try {
+            $settings = Get-Content -LiteralPath (Join-Path $local 'settings.ini') -Raw
+            if ($settings -notmatch 'default_dpi=450' -or $settings -notmatch 'hotkey=78') { throw 'Settings not preserved' }
+            if ((Get-FileHash $marker).Hash -ne $sigHash) { throw 'Signature changed' }
+            if ((Get-FileHash (Join-Path $source 'Fanak.exe')).Hash -ne $original) { throw 'Source folder changed' }
+            if (Get-ChildItem -LiteralPath $local -Directory -Force | Where-Object {$_.Name -like '.fanak-update-*'}) { throw 'Staging cleanup incomplete' }
+            Write-Output 'PASS: verified package migrated from a linked directory to local AppData, restarted, original app and signature preserved'
+          } finally {
+            $process | Stop-Process -Force
+          }
