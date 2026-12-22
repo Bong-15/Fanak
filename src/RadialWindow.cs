@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -306,6 +308,22 @@ namespace Fanak
                     _thumbnail.Source = bitmap;
                 }
                 catch (Exception) { }
+            }
+            else if (_files != null && _files.Length == 1 && Converter.KindOf(_files[0]) == FileKind.Pdf)
+            {
+                string[] files = _files;
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        BitmapSource image = Converter.ReadPdfSignPreview(files[0], 1, CancellationToken.None).Image;
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (ReferenceEquals(_files, files)) { _thumbnail.Source = image; UpdateCenterText(); }
+                        }));
+                    }
+                    catch (Exception) { }
+                });
             }
             Canvas.SetLeft(_thumbnail, center.X - _thumbnail.Width / 2);
             Canvas.SetTop(_thumbnail, center.Y - 53);

@@ -411,6 +411,10 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     widget.palette.configure([str(create_pdf(tmp_path / "palette.pdf", 2))])
     assert {"PDFDOCX", "PDFTXT", "PDFSPLIT"} <= set(widget.palette.actions)
     assert "BACKGROUND" not in widget.palette.actions
+    widget.progress_ring.running(True)
+    assert widget.progress_ring.timer.isActive() and not widget.progress_ring.grab().isNull()
+    widget.progress_ring.running(False)
+    assert not widget.progress_ring.timer.isActive()
     from fanak_hotkeys import key_binding, serialize_keys
     from PySide6.QtCore import QPoint
     widget.stop_hotkey()

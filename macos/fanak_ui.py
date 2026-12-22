@@ -275,6 +275,7 @@ class QuickDropPalette(QWidget):
 
     def configure(self, filenames):
         self.paths = [path for path in filenames if Path(path).is_file()]
+        self.thumbnail = QPixmap()
         enabled = available_actions(self.paths)
         order = ["PNG", "JPG", "WEBP", "HEIC", "TIFF", "BMP", "GIF", "PDF", "HALF", "BACKGROUND", "RESIZE", "CROP", "DPI", "IMGCOMPRESS", "OCR", "SIGNATURE", "IMGMERGE",
                  "PDFDOCX", "PDFTXT", "PDFSPLIT", "PDFIMAGE", "PDFEDIT", "PDFSIGN", "MERGE", "COMPRESS", "MD", "DOCPDF", "DOCX", "HWP", "XLSX", "MP4", "MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "HD720", "HD1080", "VIDCOMPRESS", "MUTE"]
@@ -977,6 +978,38 @@ class BackgroundDialog(OptionsDialog):
         self.info.setText(f"투명 PNG · {output.width} × {output.height} px")
 
 
+class ProgressRing(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(28, 28)
+        self.angle = 0
+        self.timer = QTimer(self)
+        self.timer.setInterval(40)
+        self.timer.timeout.connect(self.advance)
+        self.hide()
+
+    def advance(self):
+        self.angle = (self.angle + 12) % 360
+        self.update()
+
+    def running(self, active):
+        self.setVisible(active)
+        if active:
+            self.timer.start()
+        else:
+            self.timer.stop()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("#cbd9e6"), 3))
+        painter.drawEllipse(QRectF(4, 4, 20, 20))
+        pen = QPen(QColor("#ed8b31"), 3)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawArc(QRectF(4, 4, 20, 20), self.angle * 16, 110 * 16)
+
+
 class OcrDialog(OptionsDialog):
     def __init__(self, parent, paths):
         super().__init__(parent, "텍스트 인식 (OCR)", "macOS의 글자 인식 언어를 선택하세요. 모든 처리는 이 Mac에서 진행됩니다.")
@@ -1325,12 +1358,14 @@ class FanakWindow(QMainWindow):
         footer = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setVisible(False)
+        self.progress_ring = ProgressRing()
         self.cancel = button("취소", self.cancel_job)
         self.cancel.setVisible(False)
         self.open_output = button("결과 열기", self.show_output)
         self.open_folder = button("폴더 열기", self.show_folder)
         self.open_output.setEnabled(False)
         self.open_folder.setEnabled(False)
+        footer.addWidget(self.progress_ring)
         footer.addWidget(self.progress, 1)
         footer.addStretch()
         footer.addWidget(self.cancel)
@@ -1615,6 +1650,7 @@ class FanakWindow(QMainWindow):
         self.job.signals.started.connect(self.job_started)
         self.job.signals.finished.connect(self.job_finished)
         self.progress.setVisible(True)
+        self.progress_ring.running(True)
         self.cancel.setVisible(True)
         self.open_output.setEnabled(False)
         self.open_folder.setEnabled(False)
@@ -1636,6 +1672,7 @@ class FanakWindow(QMainWindow):
         self.job = None
         self.outputs = outputs
         self.progress.setVisible(False)
+        self.progress_ring.running(False)
         self.cancel.setVisible(False)
         self.open_output.setEnabled(bool(outputs))
         self.open_folder.setEnabled(bool(outputs))
