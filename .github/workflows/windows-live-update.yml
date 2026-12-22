@@ -1,0 +1,34 @@
+name: Fanak Windows live update test
+
+on:
+  push:
+    branches: [macos]
+    paths:
+      - '.github/workflows/windows-live-update.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-update:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and validate published Windows 1.6.1
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'Fanak_1.6.1.zip'
+          Invoke-WebRequest -Uri 'https://github.com/Bong-15/Fanak/releases/download/261222-ver1.6.1/Fanak_261222_ver1.6.1.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2a9782a03900ff69b2192b33db68f0d5668da539209ea261e5267f912b1c3e02') { throw 'Previous package checksum mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $env:RUNNER_TEMP 'Fanak-live')
+      - name: Exercise actual Windows application automatic update
+        shell: pwsh
+        run: |
+          $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+          $test = Join-Path $env:RUNNER_TEMP 'LiveWindowsUpdateSmoke.exe'
+          & (Join-Path $fw 'csc.exe') /nologo /target:exe /codepage:65001 /out:$test /r:$fw/WPF/UIAutomationClient.dll /r:$fw/WPF/UIAutomationTypes.dll /r:$fw/WPF/WindowsBase.dll (Join-Path $PWD 'tools\LiveWindowsUpdateSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $test (Join-Path $env:RUNNER_TEMP 'Fanak-live/Fanak')
+          exit $LASTEXITCODE

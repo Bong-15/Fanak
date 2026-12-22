@@ -1,0 +1,32 @@
+name: Fanak macOS live update test
+
+on:
+  push:
+    branches: [macos]
+    paths:
+      - '.github/workflows/macos-live-update.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-update:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Install the previous updater environment
+        run: python -m pip install -r macos/requirements.txt
+      - name: Require published Apple Silicon 1.6.2
+        working-directory: macos
+        run: python -c 'import json,fanak_updates as u; r=u.select_release(json.load(u.request(u.API,True)),"1.6.1"); assert r and r.version=="1.6.2"'
+      - name: Exercise real Apple Silicon release update
+        working-directory: macos
+        run: python live_update_smoke.py

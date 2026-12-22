@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="fanak-update-smoke-") as folder:
     plist = current / "Contents/Info.plist"
     with plist.open("rb") as file:
         info = plistlib.load(file)
-    info["CFBundleShortVersionString"] = info["CFBundleVersion"] = "1.6.0"
+    info["CFBundleShortVersionString"] = info["CFBundleVersion"] = "1.6.1"
     with plist.open("wb") as file:
         plistlib.dump(info, file)
     updates.command("/usr/bin/codesign", "--force", "--deep", "--sign", "-", current)

@@ -92,4 +92,7 @@ PY
 hdiutil detach "$mountpoint"
 mounted=false
 python packaged_update_smoke.py "$dmg" "$installed"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  python live_update_smoke.py
+fi
 shasum -a 256 "$dmg"
