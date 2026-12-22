@@ -4,9 +4,9 @@
 
 **[Windows 최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** ZIP을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261222-macos-ver1.6.2)** Apple Silicon(M 시리즈)용 DMG 설치 파일을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
+**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261222-macos-ver1.6.4)** Apple Silicon(M 시리즈)용 DMG 설치 파일을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
 
-현재 버전은 **Windows 1.6.3 / macOS 1.6.2**입니다. Windows 1.6.3은 동기화 또는 네트워크 폴더의 자동 업데이트 오류를 예방하기 위해, 사용자 승인 시 쓰기 가능한 로컬 앱 폴더로 설치를 전환합니다. 1.6.2에서 검증한 자동 업데이트와 기존 변환 기능을 지원합니다.
+현재 버전은 **Windows 및 macOS 1.6.4**입니다. PDF의 내부 그래픽 객체에 있는 본문과 겹쳐진 워터마크 계층을 분리하고, 다단 읽기 순서를 복원합니다. 가로 괘선 표를 인식하며 셀 배치가 불확실한 복잡한 표는 원본 이미지로 보존합니다. Windows 1.6.3에서 추가된 동기화 폴더 로컬 설치 전환과 기존 자동 업데이트를 지원합니다.
 
 설정에서 자동 업데이트 확인 여부를 변경하거나 메뉴에서 직접 확인할 수 있습니다. 업데이트를 승인하면 공식 GitHub 배포 파일의 크기, SHA-256 및 앱 버전을 검증하고 기존 설정과 서명을 유지하며 교체합니다. 처음에는 1.6.1 배포본을 직접 설치해야 합니다. Windows에서는 폴더 전체를 풀어 쓰기 가능한 위치에, macOS에서는 Fanak.app을 응용 프로그램 폴더에 설치하세요.
 

@@ -1,10 +1,10 @@
-# Fanak macOS 1.6.2
+# Fanak macOS 1.6.4
 
 Mac용 Fanak입니다. Apple Silicon(M 시리즈), macOS 15 이상을 대상으로 빌드합니다.
 
 ## 설치 및 사용
 
-1. GitHub Releases에서 `Fanak_macOS_arm64_ver1.6.2.dmg`를 내려받아 엽니다. 디스크 이미지 창에서 `Fanak.app`을 **Applications**(응용 프로그램) 아이콘으로 드래그합니다. 복사가 끝나면 디스크 이미지를 추출하고 응용 프로그램 폴더에서 Fanak을 실행합니다.
+1. GitHub Releases에서 `Fanak_macOS_arm64_ver1.6.4.dmg`를 내려받아 엽니다. 디스크 이미지 창에서 `Fanak.app`을 **Applications**(응용 프로그램) 아이콘으로 드래그합니다. 복사가 끝나면 디스크 이미지를 추출하고 응용 프로그램 폴더에서 Fanak을 실행합니다.
 2. Fanak을 실행하고 Finder에서 파일을 창으로 끌어오거나 파일 선택을 누릅니다. Dock의 Fanak 아이콘 위에 파일을 놓아 파일을 가져올 수도 있습니다.
 3. 이미지·PDF·문서 기능 중 활성화된 기능을 선택하고 저장합니다. 원본 파일을 유지하며 결과는 원본과 같은 폴더에 새 이름으로 저장됩니다.
 4. 메뉴 막대의 Fanak 아이콘으로 창을 열거나, Finder에서 파일을 끄는 도중 단축키 `⌘⇧F`(기본값)를 누르면 커서 근처의 원형 빠른 메뉴에 파일을 놓을 수 있습니다.

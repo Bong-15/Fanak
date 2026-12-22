@@ -190,6 +190,45 @@ def test_pdf_column_reading_order(tmp_path):
         assert text.index("Left first") < text.index("Left second") < text.index("Left third") < text.index("Right first") < text.index("Right second")
 
 
+def test_pdf_form_text_overlay_and_ruled_table(tmp_path):
+    from fanak_pdf_layout import open_layout, page_blocks
+    path = tmp_path / "form.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(600, 800))
+        font = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+        resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+        # Publish-style PDF wrapping the body in a Form XObject, with a separate
+        # overlapping text overlay. The two columns are emitted line by line.
+        commands = []
+        for number in range(1, 9):
+            y = 740 - number * 18
+            commands.append(f"BT /F1 11 Tf 40 {y} Td (Left sentence {number} has substantive content.) Tj ET")
+            commands.append(f"BT /F1 11 Tf 320 {y} Td (Right sentence {number} has substantive content.) Tj ET")
+        for y in (470, 450, 432, 414, 396):
+            commands.append(f"40 {y} m 560 {y} l S")
+        for y, values in ((455, ('Measure','Group','Value','p-value')), (437, ('Strength','CTG','12.34','.012')), (419, ('Balance','CG','56.78','.035')), (401, ('Mobility','CTG','9.87','.099'))):
+            for x, value in zip((45, 180, 310, 460), values):
+                commands.append(f"BT /F1 10 Tf {x} {y} Td ({value}) Tj ET")
+        form = pdf.make_stream("\n".join(commands).encode(), Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Form, BBox=pikepdf.Array([0,0,600,800]), Resources=resources)
+        page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font), XObject=pikepdf.Dictionary(Body=form))
+        page.Contents = pdf.make_stream(b"/Body Do BT /F1 15 Tf 140 670 Td (www.example.org) Tj ET")
+        pdf.save(path)
+    with open_layout(path) as pdf:
+        blocks = page_blocks(pdf.pages[0], path, 1)
+        body = "\n".join(block.content for block in blocks if block.kind in {'text','title','heading'})
+        assert "Left sentence 8 has substantive content." in body and "Right sentence 1 has substantive content." in body
+        assert body.index("Left sentence 8") < body.index("Right sentence 1")
+        assert "www.example.org" not in body
+        tables = [block.content for block in blocks if block.kind == 'table']
+        assert len(tables) == 1 and tables[0][1] == ['Strength','CTG','12.34','.012']
+        assert tables[0][2] == ['Balance','CG','56.78','.035']
+    document = Document(advanced.run(path, "PDFDOCX"))
+    assert len(document.tables) == 1
+    assert document.tables[0].cell(2,2).text == '56.78'
+    markdown = advanced.run(path,"PDFMD").read_text(encoding="utf-8")
+    assert "Left sentence 8" in markdown and "Right sentence 8" in markdown
+
+
 def test_update_selection_and_digest(tmp_path):
     file = tmp_path / "update.dmg"
     file.write_bytes(b"verified update fixture")

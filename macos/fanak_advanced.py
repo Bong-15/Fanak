@@ -22,7 +22,7 @@ from docx.oxml import OxmlElement
 from pypdf import PdfReader
 
 import fanak_core as core
-from fanak_pdf_layout import open_layout, page_blocks
+from fanak_pdf_layout import open_layout, page_blocks, scanned_page, is_page_number
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".wmv", ".mpeg", ".mpg"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aiff"}
@@ -205,6 +205,13 @@ def editable_table(doc, block):
                 paragraph.paragraph_format.space_after = Pt(0)
                 for run in paragraph.runs:
                     run.font.size = Pt(8.5)
+    for start, end, col in block.row_spans:
+        merged = table.cell(start, col).merge(table.cell(end, col))
+        merged.text = rows[start][col]
+        for paragraph in merged.paragraphs:
+            paragraph.paragraph_format.space_after = Pt(0)
+            for run in paragraph.runs:
+                run.font.size = Pt(8.5)
 
 
 def pdf_export(source, action, ocr=None):
@@ -234,8 +241,9 @@ def pdf_export(source, action, ocr=None):
     margins = set()
     with open_layout(source) as pdf:
         for number, page in enumerate(pdf.pages, 1):
-            text = (reader.pages[number - 1].extract_text() or page.extract_text() or "").strip()
-            if not text:
+            rotated = reader.pages[number - 1].rotation
+            text = ((reader.pages[number - 1].extract_text() if rotated else page.extract_text()) or reader.pages[number - 1].extract_text() or "").strip()
+            if scanned_page(page, text):
                 image = core.pdf_render(source, number, 200)
                 try:
                     text = ocr(image).strip()
@@ -250,7 +258,7 @@ def pdf_export(source, action, ocr=None):
                 recognized |= bool(text)
                 continue
             recognized = True
-            if reader.pages[number - 1].rotation:
+            if rotated:
                 text_pages.append(text)
                 if doc is not None:
                     doc.add_paragraph(text)
@@ -268,16 +276,19 @@ def pdf_export(source, action, ocr=None):
                     page_text.extend("\t".join(cell or "" for cell in row) for row in value)
                     if doc is not None:
                         editable_table(doc, block)
-                elif block.kind == "image":
-                    if doc is not None:
+                elif block.kind in {"image", "table_image"}:
+                    if block.kind == "table_image":
+                        page_text.append(value)
+                    picture = block.image if block.kind == "table_image" else value
+                    if doc is not None and picture is not None:
                         max_width = (doc.sections[0].page_width - doc.sections[0].left_margin - doc.sections[0].right_margin) / 914400
                         width = min(max_width, (block.bbox[2] - block.bbox[0]) / 72)
-                        doc.add_picture(io.BytesIO(core.encode_image(value, "PNG")), width=Inches(width))
+                        doc.add_picture(io.BytesIO(core.encode_image(picture, "PNG")), width=Inches(width))
                 else:
                     if block.kind == "margin":
-                        if value in margins or value.isdigit():
+                        if value in margins or is_page_number(value):
                             continue
-                        margins.add(value)
+                    margins.add(value)
                     page_text.append(value)
                     if doc is not None:
                         if block.kind == "title": doc.add_paragraph(value, style="Title")
