@@ -10,6 +10,7 @@ internal static class WindowsUpdater
     [STAThread]
     private static int Main(string[] args)
     {
+        UpdatePackage.EnableLongPaths();
         string install = null;
         string work = null;
         bool smoke = args.Length == 5 && args[4] == "--smoke";
@@ -48,7 +49,7 @@ internal static class WindowsUpdater
                 }
                 finally { if (locked) mutex.ReleaseMutex(); }
             }
-            try { Directory.Delete(work, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(UpdatePackage.ExtendedPath(work), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             return 0;
         }
         catch (Exception ex)

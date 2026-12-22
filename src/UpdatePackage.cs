@@ -13,6 +13,18 @@ namespace Fanak
         // The portable folder may contain settings and the user's own files. Only shipped items are replaced.
         internal static readonly string[] Managed = { "advanced", "qpdf", "ThirdPartyLicenses", "ThirdParty-Notice.md", "사용설명서.txt", "FanakUpdater.exe", "Fanak.exe" };
 
+        internal static void EnableLongPaths()
+        {
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+        }
+
+        internal static string ExtendedPath(string fullPath)
+        {
+            if (fullPath.StartsWith(@"\\?\", StringComparison.Ordinal)) return fullPath;
+            return fullPath.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + fullPath.Substring(2) : @"\\?\" + fullPath;
+        }
+
         internal static Version NormalizeVersion(string text)
         {
             Version value;
@@ -29,8 +41,8 @@ namespace Fanak
 
         internal static void Extract(string archive, string stage, Version version)
         {
-            Directory.CreateDirectory(stage);
-            string prefix = Path.GetFullPath(stage).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            Directory.CreateDirectory(ExtendedPath(Path.GetFullPath(stage)));
+            string prefix = ExtendedPath(Path.GetFullPath(stage).TrimEnd(Path.DirectorySeparatorChar)) + Path.DirectorySeparatorChar;
             using (var file = File.OpenRead(archive))
             using (var zip = new ZipArchive(file, ZipArchiveMode.Read))
             {
@@ -43,8 +55,9 @@ namespace Fanak
                     string[] parts = relative.Split('/');
                     if (parts.Any(p => p.Length == 0 || p == "." || p == ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || p.EndsWith(".") || p.EndsWith(" ")) || !Managed.Contains(parts[0], StringComparer.OrdinalIgnoreCase))
                         throw new InvalidDataException("허용되지 않은 업데이트 파일 경로입니다.");
-                    string target = Path.GetFullPath(Path.Combine(stage, string.Join(Path.DirectorySeparatorChar.ToString(), parts)));
-                    if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("업데이트 파일 경로가 올바르지 않습니다.");
+                    // Every relative component has already been checked. Use Win32's extended path
+                    // form so bundled libraries can install even when their full path exceeds MAX_PATH.
+                    string target = prefix + string.Join(Path.DirectorySeparatorChar.ToString(), parts);
                     if (name.EndsWith("/")) Directory.CreateDirectory(target);
                     else
                     {

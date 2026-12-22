@@ -95,7 +95,7 @@ namespace Fanak
 
         internal static string Prepare(UpdateRelease release, string install, Action<long> progress, CancellationToken cancel)
         {
-            string work = Path.Combine(install, ".fanak-update-" + Guid.NewGuid().ToString("N"));
+            string work = Path.Combine(install, ".fanak-update-" + Guid.NewGuid().ToString("N").Substring(0, 12));
             Directory.CreateDirectory(work);
             try
             {
@@ -128,7 +128,7 @@ namespace Fanak
 
         internal static void TryCleanup(string work)
         {
-            try { if (Directory.Exists(work)) Directory.Delete(work, true); }
+            try { if (Directory.Exists(work)) Directory.Delete(UpdatePackage.ExtendedPath(Path.GetFullPath(work)), true); }
             catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 

@@ -20,6 +20,7 @@ namespace Fanak
         [STAThread]
         private static int Main(string[] args)
         {
+            UpdatePackage.EnableLongPaths();
             // Fanak.exe --convert PNG [--dpi 300] [--resample] [--crop x,y,w,h] file1 file2 ...
             if (args.Length >= 3 && args[0] == "--convert") return ExitNow(RunCli(args));
             if (args.Length == 1 && args[0] == "--version") { Console.WriteLine(UpdateService.Current); return 0; }
