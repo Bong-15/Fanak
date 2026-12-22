@@ -12,7 +12,7 @@ namespace Fanak
     internal static class AdvancedOperations
     {
         internal static readonly HashSet<string> VideoActions = new HashSet<string> { "MP4", "MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "HD720", "HD1080", "VIDCOMPRESS", "MUTE" };
-        internal static readonly HashSet<string> Actions = new HashSet<string>(VideoActions.Concat(new[] { "BACKGROUND", "HALF", "PDFDOCX", "PDFTXT", "PDFSPLIT", "WEBP", "HEIC" }));
+        internal static readonly HashSet<string> Actions = new HashSet<string>(VideoActions.Concat(new[] { "BACKGROUND", "HALF", "PDFDOCX", "PDFLAYOUT", "PDFMD", "PDFTXT", "PDFSPLIT", "WEBP", "HEIC" }));
 
         internal static List<string> Run(string source, string action, ConvertRequest request, string preview = null)
         {

@@ -39,6 +39,8 @@ $icon = Join-Path $root 'src\Fanak.ico'
 
 & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/win32icon:$icon" "/resource:$icon,Fanak.ico" "/out:$out\Fanak.exe" $refs $sources
 if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)" }
+& $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$out\FanakUpdater.exe" "/r:$fw\System.IO.Compression.dll" "/r:$fw\System.Windows.Forms.dll" (Join-Path $root 'src\UpdatePackage.cs') (Join-Path $root 'tools\WindowsUpdater.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Updater build failed' }
 
 Copy-Item -Path (Join-Path $root 'package\*') -Destination $out -Force
 & (Join-Path $root 'tools\BundleQpdf.ps1') -Destination (Join-Path $out 'qpdf')

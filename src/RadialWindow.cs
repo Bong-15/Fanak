@@ -18,28 +18,31 @@ namespace Fanak
     // so a hotkey drag that is not a file drag (such as a selection box) shows nothing.
     internal sealed class RadialWindow : Window
     {
-        private const double MenuSize = 420;
-        private const double InnerRadius = 72;
-        private const double OuterRadius = 190;
-        private const double GapDegrees = 1.5;
-        private const double GroupGapDegrees = 4.5;
+        private const double MenuSize = 392;
+        private const double InnerRadius = 67;
+        private const double OuterRadius = 176;
+        private const double GapDegrees = .55;
+        private const double GroupGapDegrees = .85;
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
 
-        private static readonly Brush ImageBrush = Frozen(Color.FromArgb(0xF2, 0x2B, 0x2B, 0x2D));
-        private static readonly Brush DocumentBrush = Frozen(Color.FromArgb(0xF2, 0x38, 0x38, 0x3A));
-        private static readonly Brush ToolBrush = Frozen(Color.FromArgb(0xF2, 0x47, 0x47, 0x4A));
-        private static readonly Brush HoverBrush = Frozen(Color.FromRgb(0xF2, 0x8C, 0x28));
-        private static readonly Brush DisabledBrush = Frozen(Color.FromArgb(0xB0, 0x26, 0x26, 0x2B));
-        private static readonly Brush CenterBrush = Frozen(Color.FromArgb(0xF5, 0x18, 0x18, 0x1C));
-        private static readonly Brush TextBrush = Frozen(Colors.White);
+        private static readonly Brush ImageBrush = Frozen(Color.FromRgb(39, 49, 62));
+        private static readonly Brush DocumentBrush = Frozen(Color.FromRgb(43, 55, 69));
+        private static readonly Brush ToolBrush = Frozen(Color.FromRgb(48, 60, 73));
+        private static readonly Brush HoverBrush = Frozen(Color.FromRgb(248, 166, 82));
+        private static readonly Brush DisabledBrush = Frozen(Color.FromRgb(39, 49, 62));
+        private static readonly Brush CenterBrush = Frozen(Color.FromRgb(20, 28, 38));
+        private static readonly Brush TextBrush = Frozen(Color.FromRgb(245, 247, 250));
+        private static readonly Brush SelectedTextBrush = Frozen(Color.FromRgb(23, 30, 40));
+        private static readonly Brush RimBrush = Frozen(Color.FromRgb(73, 88, 103));
         private static readonly FontFamily MenuFont = new FontFamily("Segoe UI, Malgun Gothic");
 
         private readonly Canvas _menu;
         private readonly List<Path> _sectors = new List<Path>();
+        private readonly List<TextBlock> _labels = new List<TextBlock>();
         private readonly TextBlock _centerText;
-        private readonly Image _thumbnail = new Image { Width = 65, Height = 53, Stretch = Stretch.Uniform };
+        private readonly Image _thumbnail = new Image { Width = 47, Height = 43, Stretch = Stretch.Uniform };
         private string[] _files;
         private List<string> _formats = new List<string>();
         private string _message;
@@ -192,7 +195,10 @@ namespace Fanak
             {
                 _selected = selected;
                 for (int i = 0; i < _sectors.Count; i++)
+                {
                     _sectors[i].Fill = i == _selected ? HoverBrush : RestBrush(_formats[i]);
+                    _labels[i].Foreground = i == _selected ? SelectedTextBrush : TextBrush;
+                }
                 UpdateCenterText();
             }
 
@@ -245,7 +251,12 @@ namespace Fanak
         {
             _menu.Children.Clear();
             _sectors.Clear();
+            _labels.Clear();
             var center = new Point(MenuSize / 2, MenuSize / 2);
+            var backing = new Ellipse { Width = (OuterRadius + 1) * 2, Height = (OuterRadius + 1) * 2, Fill = CenterBrush, Stroke = RimBrush, StrokeThickness = 1 };
+            Canvas.SetLeft(backing, center.X - OuterRadius - 1);
+            Canvas.SetTop(backing, center.Y - OuterRadius - 1);
+            _menu.Children.Add(backing);
 
             if (_formats.Count == 0)
             {
@@ -278,25 +289,30 @@ namespace Fanak
             {
                 var label = new TextBlock
                 {
-                    Text = Converter.Label(_formats[i]),
+                    Text = MenuLabel(_formats[i]),
                     Foreground = TextBrush,
                     FontFamily = MenuFont,
-                    FontSize = _formats.Count > 12 ? 13 : 16,
-                    FontWeight = FontWeights.SemiBold
+                    FontSize = _formats.Count > 12 ? 11.5 : _formats.Count > 9 ? 13 : 15,
+                    FontWeight = FontWeights.SemiBold,
+                    Width = Math.Min(85, 2 * ((InnerRadius + OuterRadius) / 2) * Math.Sin(Math.PI / _formats.Count) - 7),
+                    TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap
                 };
                 label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 Point spot = Polar(center, (InnerRadius + OuterRadius) / 2, -90 + i * step);
                 Canvas.SetLeft(label, spot.X - label.DesiredSize.Width / 2);
                 Canvas.SetTop(label, spot.Y - label.DesiredSize.Height / 2);
                 _menu.Children.Add(label);
+                _labels.Add(label);
             }
 
             _menu.Children.Add(new Ellipse
             {
-                Width = (InnerRadius - 4) * 2,
-                Height = (InnerRadius - 4) * 2,
+                Width = (InnerRadius - 2) * 2,
+                Height = (InnerRadius - 2) * 2,
                 Fill = CenterBrush,
-                Margin = new Thickness(center.X - InnerRadius + 4, center.Y - InnerRadius + 4, 0, 0)
+                Stroke = RimBrush, StrokeThickness = 1,
+                Margin = new Thickness(center.X - InnerRadius + 2, center.Y - InnerRadius + 2, 0, 0)
             });
             _thumbnail.Source = null;
             if (_files != null && _files.Length == 1 && Converter.KindOf(_files[0]) == FileKind.Image)
@@ -326,7 +342,7 @@ namespace Fanak
                 });
             }
             Canvas.SetLeft(_thumbnail, center.X - _thumbnail.Width / 2);
-            Canvas.SetTop(_thumbnail, center.Y - 53);
+            Canvas.SetTop(_thumbnail, center.Y - 49);
             _menu.Children.Add(_thumbnail);
             _menu.Children.Add(_centerText);
             UpdateCenterText();
@@ -351,12 +367,24 @@ namespace Fanak
             Canvas.SetLeft(_centerText, (MenuSize - _centerText.Width) / 2);
             bool preview = _selected < 0 && _thumbnail.Source != null && _message == null;
             _thumbnail.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
-            Canvas.SetTop(_centerText, (MenuSize - _centerText.DesiredSize.Height) / 2 + (preview ? 28 : 0));
+            Canvas.SetTop(_centerText, (MenuSize - _centerText.DesiredSize.Height) / 2 + (preview ? 24 : 0));
         }
 
         private static string Shorten(string name)
         {
             return name.Length <= 16 ? name : name.Substring(0, 15) + "…";
+        }
+
+        private static string MenuLabel(string action)
+        {
+            switch (action)
+            {
+                case Converter.PageEditAction: return "페이지\n편집";
+                case "PDFSPLIT": return "페이지\n분할";
+                case "BACKGROUND": return "AI\n배경 제거";
+                case Converter.ImageToolsAction: return "이미지\n도구";
+                default: return Converter.Label(action);
+            }
         }
 
         private static Point Polar(Point center, double radius, double degrees)

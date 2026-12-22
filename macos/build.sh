@@ -27,6 +27,7 @@ python -m pytest test_fanak.py -q --junitxml=build/test-results.xml
 python -m PyInstaller --noconfirm --clean --windowed --onedir --name Fanak \
   --osx-bundle-identifier com.bong15.fanak --icon ../src/Fanak.png \
   --add-data "../src/Fanak.png:." --add-binary "fanak-ocr:." --add-binary "fanak-markdown:." \
+  --add-data "update_install.sh:." \
   --add-data "models/u2netp.onnx:models" --collect-all onnxruntime --collect-all imageio_ffmpeg \
   --collect-all jakal_hwpx --collect-all pypdfium2 --collect-all pypdfium2_raw \
   --collect-all pillow_heif --collect-all pikepdf --hidden-import AppKit --hidden-import Foundation \
@@ -90,4 +91,5 @@ print("PASS: app copied from DMG launches via macOS Launch Services")
 PY
 hdiutil detach "$mountpoint"
 mounted=false
+python packaged_update_smoke.py "$dmg" "$installed"
 shasum -a 256 "$dmg"

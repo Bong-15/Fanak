@@ -183,46 +183,41 @@ def text_markdown(source):
         raise
 
 
-def pdf_markdown(source, language=""):
+def pdf_markdown(source, language="", ocr=None):
+    from fanak_pdf_layout import open_layout, page_blocks
     output = MarkdownOutput(source)
     blocks = []
     scanned = []
+    margins = set()
+    ocr = ocr or (lambda image: ocr_text(image, language))
     try:
         reader = PdfReader(source)
         if reader.is_encrypted:
             raise ValueError("암호가 걸린 PDF는 잠금을 먼저 해제해 주세요.")
-        with pdfplumber.open(source) as plumber:
+        with open_layout(source) as plumber:
             for index, page in enumerate(plumber.pages, 1):
                 blocks.append(f"<!-- 페이지 {index} -->")
-                text = page.extract_text() or ""
+                text = reader.pages[index - 1].extract_text() or page.extract_text() or ""
                 if text.strip():
-                    # Exclude cells from body text before adding each actual detected table.
-                    tables = page.find_tables()
-                    if tables:
-                        def outside_table(obj):
-                            if obj.get("object_type") != "char":
-                                return True
-                            x = (obj["x0"] + obj["x1"]) / 2
-                            y = (obj["top"] + obj["bottom"]) / 2
-                            return not any(a <= x <= c and b <= y <= d for a, b, c, d in (table.bbox for table in tables))
-                        body = page.filter(outside_table)
-                        entries = pdf_text_blocks(body)
-                        entries.extend((table.bbox[1], markdown_table(table.extract())) for table in tables)
-                        blocks.extend(content for _, content in sorted(entries))
-                    else:
-                        blocks.extend(content for _, content in pdf_text_blocks(page))
-                    try:
-                        for picture in reader.pages[index - 1].images:
-                            ext = Path(picture.name).suffix.lower().lstrip(".") or "png"
-                            link = output.image(picture.data, ext)
-                            blocks.append(f"![그림]({link})")
-                    except (ValueError, KeyError, NotImplementedError, OSError):
-                        pass
+                    entries = page_blocks(page, source, index) if not reader.pages[index - 1].rotation else []
+                    if not entries:
+                        blocks.append(text)
+                    for block in entries:
+                        value = block.content
+                        if block.kind == "table": blocks.append(markdown_table(value))
+                        elif block.kind == "image": blocks.append(f"![그림]({output.image(encode_image(value, 'PNG'), 'png')})")
+                        elif block.kind == "title": blocks.append("# " + value)
+                        elif block.kind == "heading": blocks.append("## " + value)
+                        elif block.kind == "margin":
+                            if value not in margins and not value.isdigit():
+                                margins.add(value)
+                                blocks.append(value)
+                        else: blocks.append(value)
                 else:
                     image = pdf_render(source, index, 200)
                     try:
-                        text = ocr_text(image, language)
-                    except (RuntimeError, subprocess.SubprocessError):
+                        text = ocr(image)
+                    except (RuntimeError, subprocess.SubprocessError, ValueError, OSError):
                         text = ""
                     if text.strip():
                         scanned.append(f"{index}: OCR")

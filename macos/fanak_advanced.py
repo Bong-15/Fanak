@@ -15,17 +15,20 @@ import pdfplumber
 import pikepdf
 from PIL import Image
 from docx import Document
-from docx.shared import Inches
+from docx.shared import Inches, Pt, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.section import WD_SECTION_START
+from docx.oxml import OxmlElement
 from pypdf import PdfReader
 
 import fanak_core as core
-from fanak_documents import pdf_text_blocks
+from fanak_pdf_layout import open_layout, page_blocks
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".wmv", ".mpeg", ".mpg"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aiff"}
 VIDEO_ACTIONS = {"MP4", "MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "HD720", "HD1080", "VIDCOMPRESS", "MUTE"}
 AUDIO_ACTIONS = {"MP3", "WAV"}
-ADVANCED_ACTIONS = VIDEO_ACTIONS | {"BACKGROUND", "HALF", "PDFDOCX", "PDFTXT", "PDFSPLIT"}
+ADVANCED_ACTIONS = VIDEO_ACTIONS | {"BACKGROUND", "HALF", "PDFDOCX", "PDFLAYOUT", "PDFTXT", "PDFSPLIT", "PDFMD"}
 
 
 @lru_cache(maxsize=1)
@@ -139,18 +142,98 @@ def split_pdf(source):
         raise
 
 
+def visual_word(source):
+    """One original page per Word page, using a high-resolution page image."""
+    doc = Document()
+    normal = doc.styles["Normal"]
+    normal.font.size = Pt(1)
+    normal.paragraph_format.space_before = normal.paragraph_format.space_after = Pt(0)
+    normal.paragraph_format.line_spacing = 1.0
+    previous = None
+    with core.open_pdf(source) as pdf:
+        for number, page in enumerate(pdf.pages, 1):
+            image = core.pdf_render(source, number, 200)
+            width = float(page.trimbox[2] - page.trimbox[0]) / 72
+            height = float(page.trimbox[3] - page.trimbox[1]) / 72
+            if (image.width > image.height) != (width > height):
+                width, height = height, width
+            same = previous == (width, height)
+            section = doc.sections[-1] if number == 1 or same else doc.add_section(WD_SECTION_START.NEW_PAGE)
+            section.page_width, section.page_height = Inches(width), Inches(height)
+            section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Inches(0)
+            section.header_distance = section.footer_distance = Inches(0)
+            paragraph = doc.add_paragraph()
+            if number > 1 and same:
+                paragraph.paragraph_format.page_break_before = True
+            paragraph.paragraph_format.space_before = paragraph.paragraph_format.space_after = Pt(0)
+            paragraph.paragraph_format.line_spacing = 1.0
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            scale = min(width / image.width, max(.1, height - .10) / image.height)
+            paragraph.add_run().add_picture(io.BytesIO(core.encode_image(image, "PNG")), width=Inches(image.width * scale), height=Inches(image.height * scale))
+            previous = width, height
+    output = io.BytesIO(); doc.save(output)
+    return core.write_new(source, "_레이아웃", "docx", output.getvalue())
+
+
+def editable_table(doc, block):
+    rows = block.content
+    count = max(map(len, rows))
+    table = doc.add_table(rows=len(rows), cols=count)
+    table.style = "Table Grid"
+    table.autofit = False
+    weights = block.widths if len(block.widths) == count and sum(block.widths) > 0 else (1,) * count
+    content_width = doc.sections[0].page_width - doc.sections[0].left_margin - doc.sections[0].right_margin
+    minimum = min(Inches(.70), content_width / count)
+    weighted = [max(minimum, content_width * weight / sum(weights)) for weight in weights]
+    widths = [int(content_width * weight / sum(weighted)) for weight in weighted]
+    for column, width in zip(table.columns, widths):
+        column.width = width
+    for row_index, (row, cells) in enumerate(zip(table.rows, rows)):
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        for cell, data, width in zip(row.cells, cells, widths):
+            cell.width = width
+            cell.text = data or ""
+            for paragraph in cell.paragraphs:
+                paragraph.paragraph_format.space_before = paragraph.paragraph_format.space_after = Pt(0)
+                paragraph.paragraph_format.line_spacing = 1.0
+                for run in paragraph.runs:
+                    run.font.size = Pt(8.5)
+        if row_index in (0, len(rows) - 1) and cells[0] and all(cell is None for cell in cells[1:]):
+            merged = row.cells[0].merge(row.cells[-1])
+            merged.text = cells[0]
+            for paragraph in merged.paragraphs:
+                paragraph.paragraph_format.space_after = Pt(0)
+                for run in paragraph.runs:
+                    run.font.size = Pt(8.5)
+
+
 def pdf_export(source, action, ocr=None):
     ocr = ocr or (lambda image: core.ocr_text(image))
     reader = PdfReader(source)
     if reader.is_encrypted:
         raise ValueError("암호가 걸린 PDF는 잠금을 먼저 해제해 주세요.")
     doc = Document() if action == "PDFDOCX" else None
+    if doc is not None:
+        section = doc.sections[0]
+        section.page_width, section.page_height = Inches(8.27), Inches(11.69)
+        section.left_margin = section.right_margin = Inches(.65)
+        section.top_margin = section.bottom_margin = Inches(.65)
+        normal = doc.styles["Normal"]
+        normal.font.name, normal.font.size = "Times New Roman", Pt(10.5)
+        normal.paragraph_format.space_after = Pt(4)
+        normal.paragraph_format.line_spacing = 1.05
+        for name, size in (("Title", 18), ("Heading 1", 13), ("Heading 2", 11)):
+            doc.styles[name].font.name = "Times New Roman"
+            doc.styles[name].font.size = Pt(size)
+            doc.styles[name].font.color.rgb = RGBColor(0, 0, 0)
+            doc.styles[name].font.bold = True
+            for border in doc.styles[name].element.xpath("./w:pPr/w:pBdr"):
+                border.getparent().remove(border)
     text_pages = []
     recognized = False
-    with pdfplumber.open(source) as pdf:
+    margins = set()
+    with open_layout(source) as pdf:
         for number, page in enumerate(pdf.pages, 1):
-            if doc is not None and number > 1:
-                doc.add_page_break()
             text = (reader.pages[number - 1].extract_text() or page.extract_text() or "").strip()
             if not text:
                 image = core.pdf_render(source, number, 200)
@@ -167,41 +250,40 @@ def pdf_export(source, action, ocr=None):
                 recognized |= bool(text)
                 continue
             recognized = True
-            text_pages.append(text)
-            if doc is None:
-                continue
             if reader.pages[number - 1].rotation:
-                doc.add_paragraph(text)
+                text_pages.append(text)
+                if doc is not None:
+                    doc.add_paragraph(text)
                 continue
-            tables = page.find_tables()
-            def outside_table(obj):
-                if obj.get("object_type") != "char":
-                    return True
-                x = (obj["x0"] + obj["x1"]) / 2
-                y = (obj["top"] + obj["bottom"]) / 2
-                return not any(a <= x <= c and b <= y <= d for a, b, c, d in (table.bbox for table in tables))
-            entries = [(top, "text", value) for top, value in pdf_text_blocks(page.filter(outside_table))]
-            entries += [(table.bbox[1], "table", table.extract()) for table in tables]
-            for _, kind, value in sorted(entries, key=lambda item: item[0]):
-                if kind == "table" and value and max(map(len, value)):
-                    table = doc.add_table(rows=len(value), cols=max(map(len, value)))
-                    table.style = "Table Grid"
-                    for row, cells in zip(table.rows, value):
-                        for cell, data in zip(row.cells, cells):
-                            cell.text = data or ""
-                elif kind == "text":
-                    if value.startswith(("# ", "## ")):
-                        heading, content = value.split(" ", 1)
-                        doc.add_heading(content, level=len(heading))
-                    else:
-                        doc.add_paragraph(value)
-            try:
-                for picture in reader.pages[number - 1].images:
-                    with Image.open(io.BytesIO(picture.data)) as image:
-                        rgba = image.convert("RGBA")
-                        doc.add_picture(io.BytesIO(core.encode_image(rgba, "PNG")), width=Inches(min(6, max(1, image.width / 96))))
-            except (ValueError, KeyError, NotImplementedError, OSError):
-                pass
+            entries = page_blocks(page, source, number, doc is not None)
+            if not entries:
+                text_pages.append(text)
+                if doc is not None:
+                    doc.add_paragraph(text)
+                continue
+            page_text = []
+            for block in entries:
+                value = block.content
+                if block.kind == "table":
+                    page_text.extend("\t".join(cell or "" for cell in row) for row in value)
+                    if doc is not None:
+                        editable_table(doc, block)
+                elif block.kind == "image":
+                    if doc is not None:
+                        max_width = (doc.sections[0].page_width - doc.sections[0].left_margin - doc.sections[0].right_margin) / 914400
+                        width = min(max_width, (block.bbox[2] - block.bbox[0]) / 72)
+                        doc.add_picture(io.BytesIO(core.encode_image(value, "PNG")), width=Inches(width))
+                else:
+                    if block.kind == "margin":
+                        if value in margins or value.isdigit():
+                            continue
+                        margins.add(value)
+                    page_text.append(value)
+                    if doc is not None:
+                        if block.kind == "title": doc.add_paragraph(value, style="Title")
+                        elif block.kind == "heading": doc.add_heading(value, level=1)
+                        else: doc.add_paragraph(value)
+            text_pages.append("\n\n".join(page_text))
     if doc is None:
         if not recognized:
             raise ValueError("PDF에서 텍스트를 인식하지 못했습니다.")
@@ -218,6 +300,11 @@ def run(source, action, trim=True, ocr=None):
         return half_image(source)
     if action == "PDFSPLIT":
         return split_pdf(source)
+    if action == "PDFLAYOUT":
+        return visual_word(source)
+    if action == "PDFMD":
+        from fanak_documents import pdf_markdown
+        return pdf_markdown(source, ocr=ocr)
     if action in {"PDFDOCX", "PDFTXT"}:
         return pdf_export(source, action, ocr)
     return media_convert(source, action)

@@ -22,6 +22,7 @@ namespace Fanak
         {
             // Fanak.exe --convert PNG [--dpi 300] [--resample] [--crop x,y,w,h] file1 file2 ...
             if (args.Length >= 3 && args[0] == "--convert") return ExitNow(RunCli(args));
+            if (args.Length == 1 && args[0] == "--version") { Console.WriteLine(UpdateService.Current); return 0; }
 
             // Fanak.exe --quit closes the running instance.
             if (args.Length == 1 && args[0] == "--quit")
@@ -271,6 +272,9 @@ namespace Fanak
         private string _note;
         private int _failed;
         private int _pending;
+        private bool _checkingUpdates;
+        private UpdateWindow _updateWindow;
+        private readonly DispatcherTimer _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
 
         public TrayApp(Application app)
         {
@@ -301,6 +305,7 @@ namespace Fanak
             menu.Items.Add("사용법", null, (s, e) => ShowSettings(SettingsWindow.GuideTab));
             menu.Items.Add("서명 관리", null, (s, e) => ShowSettings(SettingsWindow.SignatureTab));
             menu.Items.Add("변환 기록 열기", null, (s, e) => OpenLog());
+            menu.Items.Add("업데이트 확인", null, (s, e) => CheckUpdates(true));
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("종료", null, (s, e) => _app.Shutdown());
             _tray = new WinForms.NotifyIcon
@@ -346,6 +351,8 @@ namespace Fanak
             {
                 ShowBalloon("Fanak 변환기 실행 중", "파일을 끌다가 " + HotkeyInfo.Label(_settings.HotkeyKeys) + " 키를 누르면 메뉴가 열립니다.", WinForms.ToolTipIcon.None);
             }
+            _updateTimer.Tick += (s, e) => { _updateTimer.Interval = TimeSpan.FromHours(8); if (_settings.AutoCheckUpdates) CheckUpdates(false); };
+            _updateTimer.Start();
         }
 
         private void WaitForSignal(string eventName, Action action)
@@ -364,9 +371,35 @@ namespace Fanak
                 return;
             }
             _settingsWindow = new SettingsWindow(_settings, tab,
-                () => _watcher.Hotkey = _settings.HotkeyKeys, OpenLog, () => _app.Shutdown());
+                () => _watcher.Hotkey = _settings.HotkeyKeys, OpenLog, () => _app.Shutdown(), () => CheckUpdates(true));
             _settingsWindow.Closed += (s, e) => _settingsWindow = null;
             _settingsWindow.Show();
+        }
+
+        private async void CheckUpdates(bool manual)
+        {
+            if (_updateWindow != null) { if (manual) _updateWindow.Activate(); return; }
+            if (_checkingUpdates) return;
+            _checkingUpdates = true;
+            try
+            {
+                var release = await Task.Run(() => UpdateService.Check(CancellationToken.None));
+                if (release == null) { if (manual) MessageBox.Show("현재 최신 버전입니다.", "Fanak 업데이트"); return; }
+                _updateWindow = new UpdateWindow(release, InstallUpdate);
+                _updateWindow.Closed += (s, e) => _updateWindow = null;
+                _updateWindow.Show();
+            }
+            catch (Exception ex) { Log.Write("업데이트 확인 실패: " + ex.Message); if (manual) MessageBox.Show(ex.Message, "Fanak 업데이트"); }
+            finally { _checkingUpdates = false; }
+        }
+
+        private bool InstallUpdate(string work, Version version)
+        {
+            if (_pending != 0 || _app.Windows.Cast<Window>().Any(w => w.IsVisible && w != _window && w != _status && w != _settingsWindow && w != _updateWindow)) return false;
+            _settings.Save();
+            UpdateService.StartInstaller(AppDomain.CurrentDomain.BaseDirectory, work, version);
+            _app.Shutdown();
+            return true;
         }
 
         private void OnFormatChosen(string[] files, string format)
@@ -405,6 +438,10 @@ namespace Fanak
             else if (format == Converter.ImageToolsAction)
             {
                 new ImageToolsWindow(files, action => OpenImageTool(files, action)).Show();
+            }
+            else if (format == "PDFDOCX")
+            {
+                new PdfWordWindow(files, Submit).Show();
             }
             else if (format == "BACKGROUND" && files.Length == 1)
             {
@@ -537,6 +574,7 @@ namespace Fanak
         {
             _watcher.Dispose();
             _hideTimer.Stop();
+            _updateTimer.Stop();
             _tray.Visible = false;
             _tray.Dispose();
             _cancel.Cancel();

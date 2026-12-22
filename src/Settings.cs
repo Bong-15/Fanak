@@ -22,6 +22,7 @@ namespace Fanak
         public int[] HotkeyKeys = DefaultHotkey;
         public int DefaultDpi = DefaultDpiValue;
         public bool NotifyOnDone = true;
+        public bool AutoCheckUpdates = true;
         public bool IsFirstRun;
 
         private static string PortablePath
@@ -85,6 +86,7 @@ namespace Fanak
             {
                 NotifyOnDone = value != "0";
             }
+            else if (key == "auto_check_updates") AutoCheckUpdates = value != "0";
         }
 
         public void Save()
@@ -93,6 +95,7 @@ namespace Fanak
             text.Append("hotkey=").Append(string.Join("+", HotkeyKeys.Select(k => k.ToString("X2", CultureInfo.InvariantCulture)))).Append("\r\n");
             text.Append("default_dpi=").Append(DefaultDpi.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
             text.Append("notify_on_done=").Append(NotifyOnDone ? "1" : "0").Append("\r\n");
+            text.Append("auto_check_updates=").Append(AutoCheckUpdates ? "1" : "0").Append("\r\n");
 
             if (TryWrite(PortablePath, text.ToString())) return;
             Directory.CreateDirectory(Path.GetDirectoryName(ProfilePath));
