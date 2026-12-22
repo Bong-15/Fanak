@@ -14,13 +14,15 @@ internal static class WindowsUpdater
         string install = null;
         string work = null;
         bool smoke = args.Length == 5 && args[4] == "--smoke";
+        bool newLocal = args.Length == 5 && args[4] == "--new-local";
         try
         {
-            if (args.Length != 4 && !smoke) throw new ArgumentException("업데이트 인수 오류");
+            if (args.Length != 4 && !smoke && !newLocal) throw new ArgumentException("업데이트 인수 오류");
             install = Path.GetFullPath(args[0]);
             work = Path.GetFullPath(args[1]);
             if (!string.Equals(Path.GetDirectoryName(work), install.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(work).StartsWith(".fanak-update-", StringComparison.Ordinal)) throw new IOException("업데이트 작업 폴더 오류");
-            if (!File.Exists(Path.Combine(install, "Fanak.exe"))) throw new IOException("기존 Fanak을 찾을 수 없습니다.");
+            UpdatePackage.RequireLocalInstall(install);
+            if (newLocal ? !UpdatePackage.CanCreateLocalInstall(install) : !File.Exists(Path.Combine(install, "Fanak.exe"))) throw new IOException("Fanak 설치 폴더를 확인할 수 없습니다.");
             var version = UpdatePackage.NormalizeVersion(args[3]);
             string stage = Path.Combine(work, "stage");
             UpdatePackage.Validate(stage, version);

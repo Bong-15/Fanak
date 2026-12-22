@@ -23,6 +23,22 @@ namespace Fanak
         private const string Api = "https://api.github.com/repos/Bong-15/Fanak/releases?per_page=100";
         internal static readonly Version Current = UpdatePackage.NormalizeVersion(Assembly.GetExecutingAssembly().GetName().Version.ToString());
 
+        internal static string SelectInstallDirectory(string current, Version version)
+        {
+            if (!UpdatePackage.RequiresLocalInstall(current)) return current;
+            string local = UpdatePackage.LocalInstallDirectory;
+            UpdatePackage.RequireLocalInstall(local);
+            string exe = Path.Combine(local, "Fanak.exe");
+            if (File.Exists(exe))
+            {
+                var info = FileVersionInfo.GetVersionInfo(exe);
+                if (info.ProductName != "Fanak 변환기") throw new IOException("로컬 설치 폴더에 다른 프로그램이 있습니다: " + local);
+                if (UpdatePackage.NormalizeVersion(info.FileVersion) > version) throw new IOException("로컬 설치 폴더에 이미 더 최신 Fanak이 있습니다: " + local);
+            }
+            else if (!UpdatePackage.CanCreateLocalInstall(local)) throw new IOException("로컬 설치 폴더에 기존 구성 요소가 있습니다: " + local);
+            return local;
+        }
+
         internal static UpdateRelease Check(CancellationToken cancel)
         {
             string json;
@@ -95,6 +111,7 @@ namespace Fanak
 
         internal static string Prepare(UpdateRelease release, string install, Action<long> progress, CancellationToken cancel)
         {
+            UpdatePackage.RequireLocalInstall(install);
             string work = Path.Combine(install, ".fanak-update-" + Guid.NewGuid().ToString("N").Substring(0, 12));
             Directory.CreateDirectory(work);
             try
@@ -132,13 +149,18 @@ namespace Fanak
             catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
-        internal static void StartInstaller(string install, string work, Version version)
+        internal static void StartInstaller(string runningInstall, string work, Version version)
         {
+            string install = Path.GetDirectoryName(Path.GetFullPath(work));
+            UpdatePackage.RequireLocalInstall(install);
+            bool newLocal = !File.Exists(Path.Combine(install, "Fanak.exe"));
+            if (newLocal && (!UpdatePackage.CanCreateLocalInstall(install) || UpdatePackage.SameDirectory(install, runningInstall))) throw new IOException("로컬 설치 위치를 확인할 수 없습니다.");
             string helperFolder = Path.Combine(Path.GetTempPath(), "Fanak-updater-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(helperFolder);
             string helper = Path.Combine(helperFolder, "FanakUpdater.exe");
-            File.Copy(Path.Combine(install, "FanakUpdater.exe"), helper);
-            var args = new[] { install.TrimEnd(Path.DirectorySeparatorChar), work, Process.GetCurrentProcess().Id.ToString(), version.ToString() };
+            File.Copy(Path.Combine(runningInstall, "FanakUpdater.exe"), helper);
+            var args = new List<string> { install.TrimEnd(Path.DirectorySeparatorChar), work, Process.GetCurrentProcess().Id.ToString(), version.ToString() };
+            if (newLocal) args.Add("--new-local");
             Process.Start(new ProcessStartInfo(helper, string.Join(" ", args.Select(s => "\"" + s + "\""))) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = helperFolder });
         }
     }

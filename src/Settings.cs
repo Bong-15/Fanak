@@ -89,7 +89,7 @@ namespace Fanak
             else if (key == "auto_check_updates") AutoCheckUpdates = value != "0";
         }
 
-        public void Save()
+        private string Serialize()
         {
             var text = new StringBuilder();
             text.Append("hotkey=").Append(string.Join("+", HotkeyKeys.Select(k => k.ToString("X2", CultureInfo.InvariantCulture)))).Append("\r\n");
@@ -97,9 +97,21 @@ namespace Fanak
             text.Append("notify_on_done=").Append(NotifyOnDone ? "1" : "0").Append("\r\n");
             text.Append("auto_check_updates=").Append(AutoCheckUpdates ? "1" : "0").Append("\r\n");
 
-            if (TryWrite(PortablePath, text.ToString())) return;
+            return text.ToString();
+        }
+
+        internal void SaveToNew(string path)
+        {
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false))) writer.Write(Serialize());
+        }
+
+        public void Save()
+        {
+            string text = Serialize();
+            if (TryWrite(PortablePath, text)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(ProfilePath));
-            if (!TryWrite(ProfilePath, text.ToString())) Log.Write("설정 저장 실패: " + ProfilePath);
+            if (!TryWrite(ProfilePath, text)) Log.Write("설정 저장 실패: " + ProfilePath);
         }
 
         private static bool TryWrite(string path, string text)

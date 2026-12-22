@@ -18,7 +18,7 @@ namespace Fanak
         public const int GuideTab = 1;
         public const int SignatureTab = 2;
         private const int MaxHotkeyKeys = 3;
-        private const string Version = "261222 ver 1.6.2";
+        private const string Version = "261222 ver 1.6.3";
 
         private readonly AppSettings _settings;
         private readonly Action _changed;

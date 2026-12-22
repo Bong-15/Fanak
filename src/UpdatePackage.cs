@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace Fanak
@@ -12,6 +13,65 @@ namespace Fanak
     {
         // The portable folder may contain settings and the user's own files. Only shipped items are replaced.
         internal static readonly string[] Managed = { "advanced", "qpdf", "ThirdPartyLicenses", "ThirdParty-Notice.md", "사용설명서.txt", "FanakUpdater.exe", "Fanak.exe" };
+
+        internal static string LocalInstallDirectory
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fanak", "App"); }
+        }
+
+        internal static bool SameDirectory(string left, string right)
+        {
+            return string.Equals(Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool RequiresLocalInstall(string install)
+        {
+            string path = Path.GetFullPath(install);
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+            if (new DriveInfo(Path.GetPathRoot(path)).DriveType == DriveType.Network) return true;
+            // Windows can disguise cloud placeholders for older applications. Expose them only
+            // while inspecting the update destination, then restore the thread's original mode.
+            sbyte previous = -1;
+            try { previous = RtlSetThreadPlaceholderCompatibilityMode(2); }
+            catch (EntryPointNotFoundException) { }
+            try
+            {
+                for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
+                    if (IsReparseOrInaccessible(directory.FullName)) return true;
+                foreach (string name in Managed)
+                    if (IsReparseOrInaccessible(Path.Combine(path, name))) return true;
+                return false;
+            }
+            finally { if (previous >= 0) RtlSetThreadPlaceholderCompatibilityMode(previous); }
+        }
+
+        private static bool IsReparseOrInaccessible(string path)
+        {
+            uint attributes = GetFileAttributes(ExtendedPath(path));
+            if (attributes == uint.MaxValue)
+            {
+                int error = Marshal.GetLastWin32Error();
+                return error != 2 && error != 3; // A new installation may not exist yet.
+            }
+            return (attributes & (uint)FileAttributes.ReparsePoint) != 0;
+        }
+
+        [DllImport("ntdll.dll")]
+        private static extern sbyte RtlSetThreadPlaceholderCompatibilityMode(sbyte mode);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "GetFileAttributesW")]
+        private static extern uint GetFileAttributes(string path);
+
+        internal static void RequireLocalInstall(string install)
+        {
+            if (RequiresLocalInstall(install)) throw new IOException("동기화 또는 네트워크 폴더에서는 업데이트 파일을 안전하게 교체할 수 없습니다. 로컬 설치 위치를 사용해 주세요.");
+        }
+
+        internal static bool CanCreateLocalInstall(string install)
+        {
+            return SameDirectory(install, LocalInstallDirectory) && !RequiresLocalInstall(install) &&
+                !Managed.Any(name => File.Exists(Path.Combine(install, name)) || Directory.Exists(Path.Combine(install, name)));
+        }
 
         internal static void EnableLongPaths()
         {
@@ -88,6 +148,7 @@ namespace Fanak
 
         internal static void Replace(string install, string stage, string backup, Action launch)
         {
+            RequireLocalInstall(install);
             Directory.CreateDirectory(backup);
             var old = new List<string>();
             var added = new List<string>();
