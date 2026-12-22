@@ -1659,7 +1659,7 @@ class FanakWindow(QMainWindow):
             dialog = OptionsDialog(self, "PDF → Word", "편집과 원본 레이아웃 보존 중 저장 방식을 선택하세요.")
             mode = combo([("편집 가능한 Word", "PDFDOCX"), ("원본 레이아웃 보존 (페이지 이미지)", "PDFLAYOUT")])
             dialog.form.addRow("저장 방식", mode)
-            dialog.layout.addWidget(note("편집 가능한 Word는 단·표의 읽는 순서를 복원합니다. 원본 레이아웃 보존 방식은 본문 글자를 직접 편집할 수 없습니다."))
+            dialog.layout.addWidget(note("편집 가능한 Word는 단·표의 읽는 순서를 복원하고 셀 배치가 불확실한 복잡한 표를 이미지로 보존합니다. 원본 레이아웃 보존 방식은 본문 글자를 직접 편집할 수 없습니다."))
             dialog.finish()
             if dialog.exec():
                 selected = mode.currentData()

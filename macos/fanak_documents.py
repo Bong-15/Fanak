@@ -184,7 +184,7 @@ def text_markdown(source):
 
 
 def pdf_markdown(source, language="", ocr=None):
-    from fanak_pdf_layout import open_layout, page_blocks
+    from fanak_pdf_layout import open_layout, page_blocks, scanned_page, is_page_number
     output = MarkdownOutput(source)
     blocks = []
     scanned = []
@@ -197,22 +197,29 @@ def pdf_markdown(source, language="", ocr=None):
         with open_layout(source) as plumber:
             for index, page in enumerate(plumber.pages, 1):
                 blocks.append(f"<!-- 페이지 {index} -->")
-                text = reader.pages[index - 1].extract_text() or page.extract_text() or ""
-                if text.strip():
-                    entries = page_blocks(page, source, index) if not reader.pages[index - 1].rotation else []
+                rotated = reader.pages[index - 1].rotation
+                text = (reader.pages[index - 1].extract_text() if rotated else page.extract_text()) or reader.pages[index - 1].extract_text() or ""
+                if not scanned_page(page, text):
+                    entries = page_blocks(page, source, index) if not rotated else []
                     if not entries:
                         blocks.append(text)
                     for block in entries:
                         value = block.content
                         if block.kind == "table": blocks.append(markdown_table(value))
+                        elif block.kind == "table_image":
+                            if block.image is not None:
+                                blocks.append(f"![표 원본 배치]({output.image(encode_image(block.image, 'PNG'), 'png')})")
+                            if value.strip(): blocks.append("```text\n" + value.strip() + "\n```")
                         elif block.kind == "image": blocks.append(f"![그림]({output.image(encode_image(value, 'PNG'), 'png')})")
                         elif block.kind == "title": blocks.append("# " + value)
                         elif block.kind == "heading": blocks.append("## " + value)
                         elif block.kind == "margin":
-                            if value not in margins and not value.isdigit():
+                            if value not in margins and not is_page_number(value):
                                 margins.add(value)
                                 blocks.append(value)
-                        else: blocks.append(value)
+                        else:
+                            margins.add(value)
+                            blocks.append(value)
                 else:
                     image = pdf_render(source, index, 200)
                     try:
