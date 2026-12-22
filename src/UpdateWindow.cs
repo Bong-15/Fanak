@@ -10,6 +10,7 @@ namespace Fanak
     internal sealed class UpdateWindow : Window
     {
         private readonly UpdateRelease _release;
+        private readonly string _targetFolder;
         private readonly Func<string, Version, bool> _install;
         private readonly Button _action = new Button { Content = "다운로드 및 설치", MinWidth = 140, Margin = new Thickness(0, 0, 8, 0) };
         private readonly Button _later = new Button { Content = "나중에", MinWidth = 85 };
@@ -22,7 +23,11 @@ namespace Fanak
         public UpdateWindow(UpdateRelease release, Func<string, Version, bool> install)
         {
             _release = release; _install = install;
+            string current = AppDomain.CurrentDomain.BaseDirectory;
+            _targetFolder = UpdateService.SelectInstallDirectory(current, release.Version);
+            bool relocate = !UpdatePackage.SameDirectory(current, _targetFolder);
             Title = "Fanak 업데이트"; Width = 460; Height = 385; ResizeMode = ResizeMode.NoResize;
+            if (relocate) Height = 425;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             var page = new StackPanel { Margin = new Thickness(20) };
             page.Children.Add(Ui.Heading("Fanak " + release.Version + " 업데이트"));
@@ -31,7 +36,10 @@ namespace Fanak
             page.Children.Add(_status); page.Children.Add(_progress);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             _action.Style = Ui.Find("PrimaryButton"); buttons.Children.Add(_action); buttons.Children.Add(_later); page.Children.Add(buttons);
-            _status.Text = "설정과 서명 보관함을 유지한 채 Fanak을 재시작합니다.";
+            _status.Text = relocate
+                ? "동기화 또는 네트워크 폴더에서 실행 중이므로 로컬 앱 폴더에 새 버전을 설치합니다. 기존 폴더와 서명은 유지됩니다."
+                : "설정과 서명 보관함을 유지한 채 Fanak을 재시작합니다.";
+            if (relocate) _action.Content = "로컬에 설치 및 업데이트";
             Content = page;
             _action.Click += async (s, e) => await Install();
             _later.Click += (s, e) => { if (_downloading) _cancel.Cancel(); else Close(); };
@@ -48,7 +56,7 @@ namespace Fanak
                 _status.Text = "업데이트 다운로드 중…";
                 try
                 {
-                    string folder = AppDomain.CurrentDomain.BaseDirectory;
+                    string folder = _targetFolder;
                     var progress = new Progress<long>(value =>
                     {
                         if (value < 0) { _progress.IsIndeterminate = true; _status.Text = "체크섬과 설치 파일 확인 중…"; }

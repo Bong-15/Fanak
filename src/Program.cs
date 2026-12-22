@@ -398,6 +398,12 @@ namespace Fanak
         {
             if (_pending != 0 || _app.Windows.Cast<Window>().Any(w => w.IsVisible && w != _window && w != _status && w != _settingsWindow && w != _updateWindow)) return false;
             _settings.Save();
+            string destination = Path.GetDirectoryName(Path.GetFullPath(work));
+            if (!UpdatePackage.SameDirectory(destination, AppDomain.CurrentDomain.BaseDirectory))
+            {
+                string settings = Path.Combine(destination, "settings.ini");
+                if (!File.Exists(settings)) _settings.SaveToNew(settings);
+            }
             UpdateService.StartInstaller(AppDomain.CurrentDomain.BaseDirectory, work, version);
             _app.Shutdown();
             return true;
