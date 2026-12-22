@@ -5,6 +5,7 @@ import json
 import math
 import os
 import plistlib
+import shutil
 import sys
 import threading
 from pathlib import Path
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
 import fanak_core as core
 import fanak_documents as documents
 import fanak_advanced as advanced
+import fanak_updates as updates
 from fanak_hotkeys import (
     DragHotkey, HotkeyKey, KEY_NAMES, MacInput, MODIFIER_CODES, MODIFIER_FLAGS,
     default_keys, hotkey_label, key_binding, native_key_label, normalize_keys, saved_keys, serialize_keys,
@@ -928,6 +930,105 @@ class BackgroundSignals(QObject):
     finished = Signal(object, str)
 
 
+class UpdateSignals(QObject):
+    progress = Signal(int)
+    finished = Signal(object, str)
+
+
+class UpdateTask(QRunnable):
+    def __init__(self, operation):
+        super().__init__()
+        self.operation = operation
+        self.signals = UpdateSignals()
+        self.cancelled = threading.Event()
+
+    def run(self):
+        try:
+            self.signals.finished.emit(self.operation(self.signals.progress.emit, self.cancelled), "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+
+
+class UpdateDialog(QDialog):
+    def __init__(self, parent, release, bundle, install):
+        super().__init__(parent)
+        self.setWindowTitle("Fanak 업데이트")
+        self.resize(460, 360)
+        self.release, self.bundle, self.install = release, bundle, install
+        self.task, self.work, self.installing = None, None, False
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"Fanak {release.version} 업데이트"))
+        layout.addWidget(note(f"현재 {core.APP_VERSION} · 다운로드 {release.size / 1048576:.0f} MB"))
+        notes = QTextEdit(); notes.setReadOnly(True); notes.setPlainText(release.notes); layout.addWidget(notes, 1)
+        self.status = note("환경설정과 서명을 유지하며 앱을 재시작합니다."); layout.addWidget(self.status)
+        self.progress = QProgressBar(); self.progress.hide(); layout.addWidget(self.progress)
+        row = QHBoxLayout(); row.addStretch()
+        self.action = button("다운로드 및 설치", self.begin); self.later = button("나중에", self.reject)
+        row.addWidget(self.action); row.addWidget(self.later); layout.addLayout(row)
+
+    def begin(self):
+        if self.work is not None:
+            self.finish_install()
+            return
+        self.action.setEnabled(False); self.later.setText("취소")
+        self.progress.setRange(0, 100); self.progress.setValue(0); self.progress.show()
+        self.status.setText("업데이트 다운로드 중…")
+        self.task = UpdateTask(lambda progress, cancel: updates.prepare(self.release, self.bundle, progress, cancel))
+        self.task.signals.progress.connect(self.report)
+        self.task.signals.finished.connect(self.ready)
+        QThreadPool.globalInstance().start(self.task)
+
+    def report(self, value):
+        if value < 0:
+            self.progress.setRange(0, 0)
+            self.status.setText("체크섬과 설치 파일 확인 중…")
+        else:
+            percent = int(value * 100 / self.release.size)
+            self.progress.setValue(percent)
+            self.status.setText(f"다운로드 중 {percent}%")
+
+    def ready(self, work, message):
+        cancelled = self.task.cancelled.is_set()
+        self.task = None
+        self.progress.hide(); self.action.setEnabled(True); self.later.setText("나중에")
+        if cancelled or message:
+            if work:
+                shutil.rmtree(work, ignore_errors=True)
+            self.status.setText("다운로드를 취소했습니다." if cancelled else message)
+            return
+        self.work = work
+        self.action.setText("설치 및 재시작")
+        self.finish_install()
+
+    def finish_install(self):
+        try:
+            self.installing = True
+            if not self.install(self.work):
+                self.installing = False
+                self.status.setText("진행 중인 변환을 마친 뒤 설치를 눌러 주세요.")
+            else:
+                self.accept()
+        except Exception as exc:
+            self.installing = False
+            self.status.setText(str(exc))
+
+    def reject(self):
+        if self.task:
+            self.task.cancelled.set()
+            self.status.setText("취소 중…")
+            return
+        if self.work and not self.installing:
+            shutil.rmtree(self.work, ignore_errors=True)
+            self.work = None
+        super().reject()
+
+    def closeEvent(self, event):
+        if self.task:
+            self.reject(); event.ignore()
+        else:
+            self.reject(); event.accept()
+
+
 class BackgroundJob(QRunnable):
     def __init__(self, path):
         super().__init__()
@@ -1228,9 +1329,9 @@ def read_settings():
         data = json.loads((core.app_data() / "settings.json").read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("설정 형식이 올바르지 않습니다.")
-        return {"dpi": max(1, min(2400, int(data.get("dpi", 300)))), "notifications": bool(data.get("notifications", True)), "hotkey": bool(data.get("hotkey", True)), "hotkey_keys": serialize_keys(saved_keys(data))}
+        return {"dpi": max(1, min(2400, int(data.get("dpi", 300)))), "notifications": bool(data.get("notifications", True)), "hotkey": bool(data.get("hotkey", True)), "hotkey_keys": serialize_keys(saved_keys(data)), "auto_check_updates": bool(data.get("auto_check_updates", True))}
     except (OSError, ValueError, TypeError):
-        return {"dpi": 300, "notifications": True, "hotkey": True, "hotkey_keys": serialize_keys(default_keys())}
+        return {"dpi": 300, "notifications": True, "hotkey": True, "hotkey_keys": serialize_keys(default_keys()), "auto_check_updates": True}
 
 
 def save_settings(data):
@@ -1268,6 +1369,11 @@ class FanakWindow(QMainWindow):
         self.setWindowIcon(QIcon(str(core.resource("Fanak.png"))))
         self.settings = read_settings()
         self.job = None
+        self.update_task = None
+        self.update_dialog = None
+        self.update_timer = QTimer(self)
+        self.update_timer.setInterval(5000)
+        self.update_timer.timeout.connect(self.automatic_update)
         self.outputs = []
         self.tray = None
         self.hotkey_monitor = None
@@ -1382,6 +1488,7 @@ class FanakWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("파일")
         file_menu.addAction("파일 선택", self.choose_files, QKeySequence.StandardKey.Open)
         file_menu.addAction("서명 보관함", lambda: SignatureLibraryDialog(self).exec())
+        file_menu.addAction("업데이트 확인", lambda: self.check_updates(True))
         settings = file_menu.addAction("설정", self.open_settings)
         settings.setMenuRole(QAction.MenuRole.PreferencesRole)
         file_menu.addAction("종료", QApplication.instance().quit, QKeySequence.StandardKey.Quit)
@@ -1393,11 +1500,49 @@ class FanakWindow(QMainWindow):
             menu.addAction("파일 선택", self.choose_files)
             menu.addAction("서명 보관함", lambda: SignatureLibraryDialog(self).exec())
             menu.addAction("설정", self.open_settings)
+            menu.addAction("업데이트 확인", lambda: self.check_updates(True))
             menu.addSeparator()
             menu.addAction("종료", QApplication.instance().quit)
             self.tray.setContextMenu(menu)
             self.tray.activated.connect(lambda reason: self.show_at_cursor() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
             self.tray.show()
+
+    def automatic_update(self):
+        self.update_timer.setInterval(8 * 60 * 60 * 1000)
+        if self.settings["auto_check_updates"] and QApplication.activeModalWidget() is None:
+            self.check_updates(False)
+
+    def check_updates(self, manual):
+        if self.update_task or self.update_dialog:
+            return
+        if not manual and not getattr(sys, "frozen", False):
+            return
+        self.update_task = UpdateTask(lambda _progress, _cancel: updates.check())
+        self.update_task.signals.finished.connect(lambda release, message: self.update_checked(release, message, manual))
+        QThreadPool.globalInstance().start(self.update_task)
+
+    def update_checked(self, release, message, manual):
+        self.update_task = None
+        if message:
+            if manual: error(self, message)
+            return
+        if release is None:
+            if manual: QMessageBox.information(self, "Fanak 업데이트", "현재 최신 버전입니다.")
+            return
+        if not manual and QApplication.activeModalWidget() is not None:
+            return
+        bundle = Path(sys.executable).resolve().parent.parent.parent
+        self.update_dialog = UpdateDialog(self, release, bundle, lambda work: self.install_update(bundle, work))
+        self.update_dialog.exec()
+        self.update_dialog = None
+
+    def install_update(self, bundle, work):
+        if self.job is not None:
+            return False
+        save_settings(self.settings)
+        updates.start_installer(bundle, work)
+        QApplication.instance().quit()
+        return True
 
     def configure_hotkey(self):
         self.stop_hotkey()
@@ -1510,6 +1655,15 @@ class FanakWindow(QMainWindow):
             if dialog.exec() and dialog.image is not None:
                 image, trim = dialog.image, dialog.trim.isChecked()
                 self.batch(paths, lambda path: advanced.save_background(path, image, trim))
+        elif action == "PDFDOCX":
+            dialog = OptionsDialog(self, "PDF → Word", "편집과 원본 레이아웃 보존 중 저장 방식을 선택하세요.")
+            mode = combo([("편집 가능한 Word", "PDFDOCX"), ("원본 레이아웃 보존 (페이지 이미지)", "PDFLAYOUT")])
+            dialog.form.addRow("저장 방식", mode)
+            dialog.layout.addWidget(note("편집 가능한 Word는 단·표의 읽는 순서를 복원합니다. 원본 레이아웃 보존 방식은 본문 글자를 직접 편집할 수 없습니다."))
+            dialog.finish()
+            if dialog.exec():
+                selected = mode.currentData()
+                self.batch(paths, lambda path: advanced.run(path, selected))
         elif action in advanced.ADVANCED_ACTIONS:
             self.batch(paths, lambda path: advanced.run(path, action))
         elif action in core.IMAGE_FORMATS:
@@ -1705,7 +1859,9 @@ class FanakWindow(QMainWindow):
         autostart = QCheckBox("로그인 시 Fanak 실행")
         autostart.setChecked(launch_agent_path().exists())
         autostart.setEnabled(sys.platform == "darwin" and getattr(sys, "frozen", False))
-        for title, field in (("기본 DPI", dpi), ("", notifications), ("", hotkey), ("메뉴 호출 키", hotkey_select), ("", autostart)):
+        auto_update = QCheckBox("자동으로 최신 버전 확인")
+        auto_update.setChecked(self.settings["auto_check_updates"])
+        for title, field in (("기본 DPI", dpi), ("", notifications), ("", hotkey), ("메뉴 호출 키", hotkey_select), ("", autostart), ("", auto_update)):
             dialog.form.addRow(title, field)
         dialog.layout.addWidget(note("키는 한 개부터 최대 세 개까지 직접 지정할 수 있습니다. Esc는 키 등록을 취소합니다."))
         if self.native_input is not None:
@@ -1727,7 +1883,7 @@ class FanakWindow(QMainWindow):
         self.stop_hotkey()
         try:
             if dialog.exec():
-                self.settings.update(dpi=dpi.value(), notifications=notifications.isChecked(), hotkey=hotkey.isChecked(), hotkey_keys=serialize_keys(hotkey_select.keys))
+                self.settings.update(dpi=dpi.value(), notifications=notifications.isChecked(), hotkey=hotkey.isChecked(), hotkey_keys=serialize_keys(hotkey_select.keys), auto_check_updates=auto_update.isChecked())
                 guarded(self, lambda: save_settings(self.settings))
                 guarded(self, lambda: configure_autostart(autostart.isChecked()))
         finally:
@@ -1784,6 +1940,8 @@ def run_gui(paths=None, smoke=False):
     app.window = window
     window.add_files(list(paths or []) + app.pending)
     window.show()
+    if not smoke and getattr(sys, "frozen", False):
+        window.update_timer.start()
     if smoke:
         app.processEvents()
         capture = HotkeyCaptureDialog(window)

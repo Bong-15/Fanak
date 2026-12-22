@@ -18,10 +18,11 @@ namespace Fanak
         public const int GuideTab = 1;
         public const int SignatureTab = 2;
         private const int MaxHotkeyKeys = 3;
-        private const string Version = "261222 ver 1.6";
+        private const string Version = "261222 ver 1.6.1";
 
         private readonly AppSettings _settings;
         private readonly Action _changed;
+        private readonly Action _checkUpdate;
         private readonly TabControl _tabs;
         private readonly TextBlock _keyLabel;
         private readonly TextBlock _keyHint;
@@ -33,10 +34,11 @@ namespace Fanak
         private readonly List<int> _held = new List<int>();
         private bool _capturing;
 
-        public SettingsWindow(AppSettings settings, int tab, Action changed, Action openLog, Action quit)
+        public SettingsWindow(AppSettings settings, int tab, Action changed, Action openLog, Action quit, Action checkUpdate = null)
         {
             _settings = settings;
             _changed = changed;
+            _checkUpdate = checkUpdate;
 
             Title = "Fanak 변환기 설정";
             Width = 500;
@@ -128,6 +130,13 @@ namespace Fanak
             behavior.Children.Add(start);
             _startHint.Margin = new Thickness(0, 2, 0, 0);
             behavior.Children.Add(_startHint);
+            var updates = new CheckBox { Content = "자동으로 최신 버전 확인", IsChecked = _settings.AutoCheckUpdates, Margin = new Thickness(0, 12, 0, 3) };
+            updates.Checked += (s, e) => { _settings.AutoCheckUpdates = true; _settings.Save(); };
+            updates.Unchecked += (s, e) => { _settings.AutoCheckUpdates = false; _settings.Save(); };
+            behavior.Children.Add(updates);
+            var check = new Button { Content = "업데이트 확인", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0), IsEnabled = _checkUpdate != null };
+            check.Click += (s, e) => _checkUpdate();
+            behavior.Children.Add(check);
             page.Children.Add(Ui.Card(behavior));
             return page;
         }

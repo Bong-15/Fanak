@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory(prefix="fanak-package-") as folder:
     assert len(split) == 2 and all(len(pikepdf.Pdf.open(path).pages) == 1 for path in split)
     editable = Document(Path(run("--convert", "PDFDOCX", pdf)))
     assert "FANAK IMAGE OCR 2026" in "\n".join(p.text for p in editable.paragraphs)
+    visual = Document(Path(run("--convert", "PDFLAYOUT", pdf)))
+    assert len(visual.inline_shapes) == 2
     astronaut = root / "인물.png"
     shutil.copy2(Path(__file__).parent / "models/astronaut.png", astronaut)
     cutout = Image.open(Path(run("--convert", "BACKGROUND", astronaut)))

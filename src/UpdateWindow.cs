@@ -1,0 +1,78 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Fanak
+{
+    internal sealed class UpdateWindow : Window
+    {
+        private readonly UpdateRelease _release;
+        private readonly Func<string, Version, bool> _install;
+        private readonly Button _action = new Button { Content = "다운로드 및 설치", MinWidth = 140, Margin = new Thickness(0, 0, 8, 0) };
+        private readonly Button _later = new Button { Content = "나중에", MinWidth = 85 };
+        private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
+        private readonly ProgressBar _progress = new ProgressBar { Height = 6, Minimum = 0, Visibility = Visibility.Collapsed };
+        private CancellationTokenSource _cancel;
+        private string _work;
+        private bool _downloading, _installing;
+
+        public UpdateWindow(UpdateRelease release, Func<string, Version, bool> install)
+        {
+            _release = release; _install = install;
+            Title = "Fanak 업데이트"; Width = 460; Height = 385; ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            var page = new StackPanel { Margin = new Thickness(20) };
+            page.Children.Add(Ui.Heading("Fanak " + release.Version + " 업데이트"));
+            page.Children.Add(Ui.Hint("현재 " + UpdateService.Current + " · 다운로드 " + (release.Size / 1048576.0).ToString("0") + " MB"));
+            page.Children.Add(new TextBox { Text = release.Notes ?? "", IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 165, Margin = new Thickness(0, 12, 0, 0) });
+            page.Children.Add(_status); page.Children.Add(_progress);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            _action.Style = Ui.Find("PrimaryButton"); buttons.Children.Add(_action); buttons.Children.Add(_later); page.Children.Add(buttons);
+            _status.Text = "설정과 서명 보관함을 유지한 채 Fanak을 재시작합니다.";
+            Content = page;
+            _action.Click += async (s, e) => await Install();
+            _later.Click += (s, e) => { if (_downloading) _cancel.Cancel(); else Close(); };
+            Closing += (s, e) => { if (_downloading) { _cancel.Cancel(); e.Cancel = true; } };
+            Closed += (s, e) => { if (!_installing && _work != null) UpdateService.TryCleanup(_work); };
+        }
+
+        private async Task Install()
+        {
+            if (_work == null)
+            {
+                _downloading = true; _cancel = new CancellationTokenSource(); _action.IsEnabled = false; _later.Content = "취소";
+                _progress.Visibility = Visibility.Visible; _progress.Maximum = _release.Size; _progress.Value = 0; _progress.IsIndeterminate = false;
+                _status.Text = "업데이트 다운로드 중…";
+                try
+                {
+                    string folder = AppDomain.CurrentDomain.BaseDirectory;
+                    var progress = new Progress<long>(value =>
+                    {
+                        if (value < 0) { _progress.IsIndeterminate = true; _status.Text = "체크섬과 설치 파일 확인 중…"; }
+                        else { _progress.Value = value; _status.Text = "다운로드 중 " + (100.0 * value / _release.Size).ToString("0") + "%"; }
+                    });
+                    _work = await Task.Run(() => UpdateService.Prepare(_release, folder, value => ((IProgress<long>)progress).Report(value), _cancel.Token));
+                    _status.Text = "다운로드 및 무결성 검증 완료";
+                    _action.Content = "설치 및 재시작";
+                }
+                catch (Exception ex) { _status.Text = _cancel.IsCancellationRequested ? "다운로드를 취소했습니다." : ex.Message; }
+                finally
+                {
+                    _downloading = false; _cancel.Dispose(); _cancel = null; _action.IsEnabled = true; _later.Content = "나중에";
+                    _progress.IsIndeterminate = false; _progress.Visibility = Visibility.Collapsed;
+                }
+            }
+            if (_work == null) return;
+            try
+            {
+                // Set this before the callback shuts down the application and closes its windows.
+                _installing = true;
+                if (!_install(_work, _release.Version)) { _installing = false; _status.Text = "진행 중인 변환과 편집 창을 마친 뒤 설치를 눌러 주세요."; }
+            }
+            catch (Exception ex) { _installing = false; _status.Text = ex.Message; }
+        }
+    }
+}

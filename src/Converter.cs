@@ -167,7 +167,7 @@ namespace Fanak
             {
                 case "BACKGROUND": return "AI 피사체 분리\n투명 PNG";
                 case "HALF": return "가로·세로\n50% 축소";
-                case "PDFDOCX": return "편집 가능한 Word\n텍스트·표 추출";
+                case "PDFDOCX": return "Word 변환\n편집 또는 레이아웃";
                 case "PDFTXT": return "PDF 텍스트 추출\n스캔 OCR";
                 case "PDFSPLIT": return "페이지마다\nPDF 저장";
                 case "VIDGIF": return "동영상에서\n애니메이션 GIF";
@@ -337,9 +337,9 @@ namespace Fanak
                         WriteImage(request.BackgroundBitmap, output, "PNG");
                         outputs.Add(output);
                     }
-                    else if (AdvancedOperations.Actions.Contains(format) || (kind == FileKind.Pdf && (format == "DOCX" || format == "TXT")) ||
+                    else if (AdvancedOperations.Actions.Contains(format) || (kind == FileKind.Pdf && (format == "DOCX" || format == "TXT" || format == "MD")) ||
                         (kind == FileKind.Image && new[] { "webp", "heic", "heif" }.Contains(Ext(file)) && new[] { "PNG", "JPG", "TIFF", "GIF", "BMP", KeepFormat }.Contains(format)))
-                        outputs.AddRange(AdvancedOperations.Run(file, kind == FileKind.Pdf && format == "DOCX" ? "PDFDOCX" : kind == FileKind.Pdf && format == "TXT" ? "PDFTXT" : format, request));
+                        outputs.AddRange(AdvancedOperations.Run(file, kind == FileKind.Pdf && new[] { "DOCX", "TXT", "MD" }.Contains(format) ? "PDF" + format : format, request));
                     else if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
                     else if (format == PdfSignAction) outputs.Add(PdfOperations.Sign(file, request.SignatureFile, request.SignatureBitmap, request.SignaturePlacements, request.Cancel));
                     else if (format == CompressAction)

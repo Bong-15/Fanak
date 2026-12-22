@@ -15,6 +15,7 @@ from openpyxl import load_workbook
 import fanak_core as core
 import fanak_documents as docs
 import fanak_advanced as advanced
+import fanak_updates as updates
 
 
 def picture(path, color, size=(240, 120), dpi=300):
@@ -173,6 +174,37 @@ def test_advanced_images_and_documents(tmp_path):
     assert "FANAK page 1" in "\n".join(p.text for p in word.paragraphs)
     pages = advanced.run(pdf, "PDFSPLIT")
     assert len(pages) == 3 and all(core.pdf_page_count(page) == 1 for page in pages)
+    visual = Document(advanced.run(pdf, "PDFLAYOUT"))
+    assert len(visual.inline_shapes) == 3
+
+
+def test_pdf_column_reading_order(tmp_path):
+    path = tmp_path / "columns.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(600, 800))
+        font = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+        page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+        page.Contents = pdf.make_stream(b"BT /F1 12 Tf 40 700 Td (Left first sentence) Tj 0 -15 Td (Left second sentence) Tj 0 -15 Td (Left third sentence) Tj ET BT /F1 12 Tf 330 700 Td (Right first sentence) Tj 0 -15 Td (Right second sentence) Tj 0 -15 Td (Right third sentence) Tj ET")
+        pdf.save(path)
+    for text in ("\n".join(p.text for p in Document(advanced.run(path, "PDFDOCX")).paragraphs), advanced.run(path, "PDFMD").read_text(encoding="utf-8"), advanced.run(path, "PDFTXT").read_text(encoding="utf-8")):
+        assert text.index("Left first") < text.index("Left second") < text.index("Left third") < text.index("Right first") < text.index("Right second")
+
+
+def test_update_selection_and_digest(tmp_path):
+    file = tmp_path / "update.dmg"
+    file.write_bytes(b"verified update fixture")
+    checksum = hashlib.sha256(file.read_bytes()).hexdigest()
+    def release(tag, name, prerelease=False, digest=None):
+        return {"tag_name": tag, "draft": False, "prerelease": prerelease, "body": "release notes", "assets": [{"name": name, "browser_download_url": updates.RELEASE_ROOT + tag + "/" + name, "size": file.stat().st_size, "digest": digest or "sha256:" + checksum}]}
+    entries = [release("261222-macos-ver1.6.2", "Fanak_macOS_arm64_ver1.6.2.dmg"), release("261222-ver9.9", "Fanak_261222_ver9.9.zip"), release("261222-macos-ver9.9", "Fanak_macOS_x86_64_ver9.9.0.dmg"), release("261222-macos-ver8.8", "Fanak_macOS_arm64_ver8.8.0.dmg", prerelease=True), release("261222-macos-ver7.7", "Fanak_macOS_arm64_ver7.7.0.dmg", digest="invalid")]
+    selected = updates.select_release(entries, "1.6.1")
+    assert selected.version == "1.6.2" and selected.notes == "release notes"
+    updates.verify_file(file, selected)
+    file.write_bytes(b"tampered update fixture")
+    with pytest.raises(ValueError):
+        updates.verify_file(file, selected)
+    assert updates.select_release(entries, "1.6.2") is None
+    assert not updates.official_url("https://github.com.evil.example/download") and not updates.official_url("http://github.com/download")
 
 
 def test_advanced_media(tmp_path):
