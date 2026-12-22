@@ -7,6 +7,7 @@ from pathlib import Path
 
 import fanak_core as core
 import fanak_documents as documents
+import fanak_advanced as advanced
 
 
 def parser():
@@ -71,7 +72,11 @@ def run_command(args):
         return [core.pdf_sign(first, core.load_image(args.signature), placements)]
     outputs = []
     for path in files:
-        if action == "RESIZE":
+        if path.suffix.lower() == ".pdf" and action in {"DOCX", "TXT"}:
+            output = advanced.run(path, "PDF" + action)
+        elif action in advanced.ADVANCED_ACTIONS:
+            output = advanced.run(path, action, not args.keep_canvas)
+        elif action == "RESIZE":
             output = core.image_convert(path, target or "ORIGINAL", size=tuple(map(int, args.size.split(","))), keep_ratio=not args.stretch)
         elif action == "IMGCOMPRESS":
             output = core.image_compress(path, target or "JPG", args.quality, args.target_kb)

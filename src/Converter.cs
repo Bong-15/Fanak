@@ -17,7 +17,7 @@ using Windows.Storage.Streams;
 
 namespace Fanak
 {
-    internal enum FileKind { Unknown, Image, Pdf, Document }
+    internal enum FileKind { Unknown, Image, Pdf, Document, Video, Audio }
 
     internal sealed class MenuPlan
     {
@@ -42,6 +42,7 @@ namespace Fanak
         public bool TrimSignature = true;
         public string SignatureFile;
         public BitmapSource SignatureBitmap;
+        public BitmapSource BackgroundBitmap;
         public PdfSignaturePlacement[] SignaturePlacements;
         public ImageResizeOptions ImageResize;
         public ImageCompressOptions ImageCompress;
@@ -94,8 +95,8 @@ namespace Fanak
         };
 
         // The menu draws these in order, so formats of a kind stay side by side.
-        private static readonly string[] ImageTargets = { "PNG", "JPG", "TIFF", "BMP", "GIF", "PDF", CropAction, DpiAction };
-        private static readonly string[] PdfTargets = { "PNG", "JPG", "TIFF", "MD", DpiAction };
+        private static readonly string[] ImageTargets = { "PNG", "JPG", "TIFF", "BMP", "GIF", "WEBP", "HEIC", "PDF", "HALF", "BACKGROUND", CropAction, DpiAction };
+        private static readonly string[] PdfTargets = { "PNG", "JPG", "TIFF", "MD", "PDFDOCX", "PDFTXT", "PDFSPLIT", DpiAction };
         private static readonly string[] DelimitedTargets = { "XLSX", "MD" };
 
         private static string Ext(string path)
@@ -107,6 +108,8 @@ namespace Fanak
         {
             string ext = Ext(path);
             if (ext == "pdf") return FileKind.Pdf;
+            if (new[] { "mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "mpeg", "mpg" }.Contains(ext)) return FileKind.Video;
+            if (new[] { "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "aiff" }.Contains(ext)) return FileKind.Audio;
             if (DocumentExts.Contains(ext)) return FileKind.Document;
             // Their own programs can still open the old formats, though the MD readers can't.
             if (OldDocumentExts.ContainsKey(ext) && (OfficePdf.CanConvert(path) || OfficePdf.CanMakeHwp(path))) return FileKind.Document;
@@ -119,6 +122,8 @@ namespace Fanak
             {
                 case FileKind.Image: return ImageTargets;
                 case FileKind.Pdf: return PdfTargets;
+                case FileKind.Video: return new[] { "MP4", "MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "HD720", "HD1080", "VIDCOMPRESS", "MUTE" };
+                case FileKind.Audio: return new[] { "MP3", "WAV" };
             }
             if (TextDocs.DelimitedExts.Contains(Ext(path))) return DelimitedTargets;
 
@@ -139,7 +144,40 @@ namespace Fanak
             if (action == SignatureAction) return "서명 추출";
             if (action == PdfSignAction) return "서명 삽입";
             if (action == ImageToolsAction) return "이미지 도구";
+            switch (action)
+            {
+                case "HALF": return "50% 축소";
+                case "BACKGROUND": return "AI 배경제거";
+                case "PDFDOCX": return "DOCX";
+                case "PDFTXT": return "TXT";
+                case "PDFSPLIT": return "페이지 분할";
+                case "VIDGIF": return "움짤 GIF";
+                case "FRAME": return "첫 프레임";
+                case "HD720": return "720p";
+                case "HD1080": return "1080p";
+                case "VIDCOMPRESS": return "영상 압축";
+                case "MUTE": return "무음";
+            }
             return action;
+        }
+
+        public static string Description(string action)
+        {
+            switch (action)
+            {
+                case "BACKGROUND": return "AI 피사체 분리\n투명 PNG";
+                case "HALF": return "가로·세로\n50% 축소";
+                case "PDFDOCX": return "편집 가능한 Word\n텍스트·표 추출";
+                case "PDFTXT": return "PDF 텍스트 추출\n스캔 OCR";
+                case "PDFSPLIT": return "페이지마다\nPDF 저장";
+                case "VIDGIF": return "동영상에서\n애니메이션 GIF";
+                case "FRAME": return "첫 프레임을\nPNG로 저장";
+                case "HD720": case "HD1080": return Label(action) + " 이하\nMP4 영상";
+                case "VIDCOMPRESS": return "영상 용량 줄이기\nMP4";
+                case "MUTE": return "음성 제거\nMP4";
+                case "MP3": case "WAV": return Label(action) + "\n오디오 저장";
+                default: return Label(action) + " 변환";
+            }
         }
 
         // Formats offered are the ones every dropped file can be converted to.
@@ -176,6 +214,8 @@ namespace Fanak
             if (files.Count == 1)
             {
                 string own = NormalizeFormat(Ext(files[0]));
+                if (kinds[0] == FileKind.Video || kinds[0] == FileKind.Audio || new[] { "webp", "heic", "heif" }.Contains(Ext(files[0])))
+                    own = Ext(files[0]) == "heif" ? "HEIC" : Ext(files[0]).ToUpperInvariant();
                 plan.Formats.RemoveAll(f => f == own);
                 if (kinds[0] == FileKind.Pdf)
                 {
@@ -291,7 +331,16 @@ namespace Fanak
                     if (!File.Exists(file)) throw new FileNotFoundException("파일을 찾을 수 없습니다.", file);
                     FileKind kind = KindOf(file);
                     if (kind == FileKind.Unknown) throw new NotSupportedException("지원하지 않는 파일 형식입니다.");
-                    if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
+                    if (format == "BACKGROUND" && request.BackgroundBitmap != null)
+                    {
+                        string output = UniquePath(file, "_배경제거", "png");
+                        WriteImage(request.BackgroundBitmap, output, "PNG");
+                        outputs.Add(output);
+                    }
+                    else if (AdvancedOperations.Actions.Contains(format) || (kind == FileKind.Pdf && (format == "DOCX" || format == "TXT")) ||
+                        (kind == FileKind.Image && new[] { "webp", "heic", "heif" }.Contains(Ext(file)) && new[] { "PNG", "JPG", "TIFF", "GIF", "BMP", KeepFormat }.Contains(format)))
+                        outputs.AddRange(AdvancedOperations.Run(file, kind == FileKind.Pdf && format == "DOCX" ? "PDFDOCX" : kind == FileKind.Pdf && format == "TXT" ? "PDFTXT" : format, request));
+                    else if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
                     else if (format == PdfSignAction) outputs.Add(PdfOperations.Sign(file, request.SignatureFile, request.SignatureBitmap, request.SignaturePlacements, request.Cancel));
                     else if (format == CompressAction)
                     {

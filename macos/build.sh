@@ -19,6 +19,7 @@ dotnet publish markdown/PortableMarkdown.csproj -c Release -r osx-arm64 --self-c
   -o build/markdown
 cp build/markdown/fanak-markdown fanak-markdown
 chmod +x fanak-ocr fanak-markdown
+python fetch_model.py
 
 export QT_QPA_PLATFORM=offscreen
 python -m pytest test_fanak.py -q --junitxml=build/test-results.xml
@@ -26,6 +27,7 @@ python -m pytest test_fanak.py -q --junitxml=build/test-results.xml
 python -m PyInstaller --noconfirm --clean --windowed --onedir --name Fanak \
   --osx-bundle-identifier com.bong15.fanak --icon ../src/Fanak.png \
   --add-data "../src/Fanak.png:." --add-binary "fanak-ocr:." --add-binary "fanak-markdown:." \
+  --add-data "models/u2netp.onnx:models" --collect-all onnxruntime --collect-all imageio_ffmpeg \
   --collect-all jakal_hwpx --collect-all pypdfium2 --collect-all pypdfium2_raw \
   --collect-all pillow_heif --collect-all pikepdf --hidden-import AppKit --hidden-import Foundation \
   fanak.py

@@ -20,9 +20,9 @@ import pypdfium2 as pdfium
 
 register_heif_opener()
 
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.6.0"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".jfif", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"}
-IMAGE_FORMATS = {"PNG": "png", "JPG": "jpg", "TIFF": "tiff", "BMP": "bmp", "GIF": "gif"}
+IMAGE_FORMATS = {"PNG": "png", "JPG": "jpg", "TIFF": "tiff", "BMP": "bmp", "GIF": "gif", "WEBP": "webp", "HEIC": "heic"}
 HWP_EXTS = {".hwp", ".hwt", ".hwpx", ".hwtx", ".owpml", ".hml", ".hwpml"}
 OFFICE_EXTS = {".doc", ".docx", ".docm", ".ppt", ".pptx", ".pptm", ".xls", ".xlsx", ".xlsm"}
 MD_EXTS = HWP_EXTS | {".docx", ".docm", ".pptx", ".pptm", ".xlsx", ".xlsm", ".pdf", ".txt", ".csv", ".tsv", ".html", ".htm", ".rtf"}
@@ -121,6 +121,8 @@ def original_format(source: Path) -> str:
         return "JPG"
     if extension in {".tif", ".tiff"}:
         return "TIFF"
+    if extension in {".heif", ".heic"}:
+        return "HEIC"
     return next((format for format, ext in IMAGE_FORMATS.items() if "." + ext == extension), "PNG")
 
 
@@ -146,7 +148,9 @@ def encode_image(image: Image.Image, format: str, quality: int = 90, dpi=None, o
         options.update(compression="tiff_deflate")
     elif format == "GIF":
         options = {}
-    image.save(output, format="JPEG" if format == "JPG" else format, **options)
+    if format in {"WEBP", "HEIC"}:
+        options.update(quality=quality)
+    image.save(output, format={"JPG": "JPEG", "HEIC": "HEIF"}.get(format, format), **options)
     return output.getvalue()
 
 
@@ -220,7 +224,7 @@ def image_convert(source: Path, format="ORIGINAL", crop=None, dpi=None, resample
     if dpi is not None:
         if not 1 <= dpi <= 2400:
             raise ValueError("DPI는 1~2400 사이이어야 합니다.")
-        if target == "GIF":
+        if target in {"GIF", "WEBP", "HEIC"}:
             target = "PNG"
         suffix = f"_{dpi}dpi"
         if resample:

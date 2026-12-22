@@ -3,12 +3,14 @@ import subprocess
 import sys
 import tempfile
 import os
+import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from docx import Document
 import pikepdf
 from fanak_core import APP_VERSION
+import fanak_advanced as advanced
 
 
 executable = str(Path(sys.argv[1]).resolve())
@@ -38,6 +40,24 @@ with tempfile.TemporaryDirectory(prefix="fanak-package-") as folder:
     assert "FANAK IMAGE OCR 2026" in ocr.read_text(encoding="utf-8")
     pdf = Path(run("--convert", "PDF", image, resized))
     assert len(pikepdf.Pdf.open(pdf).pages) == 2
+    scan = Path(run("--convert", "PDFTXT", pdf))
+    assert "FANAK IMAGE OCR 2026" in scan.read_text(encoding="utf-8")
+    split = [Path(path) for path in run("--convert", "PDFSPLIT", pdf).splitlines()]
+    assert len(split) == 2 and all(len(pikepdf.Pdf.open(path).pages) == 1 for path in split)
+    editable = Document(Path(run("--convert", "PDFDOCX", pdf)))
+    assert "FANAK IMAGE OCR 2026" in "\n".join(p.text for p in editable.paragraphs)
+    astronaut = root / "인물.png"
+    shutil.copy2(Path(__file__).parent / "models/astronaut.png", astronaut)
+    cutout = Image.open(Path(run("--convert", "BACKGROUND", astronaut)))
+    assert cutout.mode == "RGBA" and cutout.getchannel("A").getextrema() == (0, 255)
+    assert Image.open(Path(run("--convert", "HALF", astronaut))).size == (256, 256)
+    for action in ("WEBP", "HEIC"):
+        assert Image.open(Path(run("--convert", action, astronaut))).size == (512, 512)
+    video = root / "동영상.mp4"
+    advanced.ffmpeg_command(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1", "-c:v", "libx264", "-c:a", "aac", video])
+    for action in ("MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "MUTE"):
+        output = Path(run("--convert", action, video))
+        assert output.stat().st_size > 0
     signed = Path(run("--convert", "PDFSIGN", "--signature", resized, "--placement", "1,0.5,0.5,0.2,0.2", pdf))
     assert len(pikepdf.Pdf.open(signed).pages) == 2
     word = root / "한글 문서.docx"
@@ -53,4 +73,4 @@ with tempfile.TemporaryDirectory(prefix="fanak-package-") as folder:
     run("--gui-smoke", image)
     run("--gui-smoke", image, platform="cocoa")
 
-print("PASS: packaged macOS image/PDF/OCR/Word/HWP/Markdown and native Cocoa shortcut GUI smoke test")
+print("PASS: packaged macOS AI, WebP/HEIC, media, PDF/OCR/Word/HWP/Markdown and native Cocoa shortcut GUI smoke test")

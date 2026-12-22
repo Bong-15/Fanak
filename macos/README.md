@@ -1,10 +1,10 @@
-# Fanak macOS 1.5.2
+# Fanak macOS 1.6.0
 
 Mac용 Fanak입니다. Apple Silicon(M 시리즈), macOS 15 이상을 대상으로 빌드합니다.
 
 ## 설치 및 사용
 
-1. GitHub Releases에서 `Fanak_macOS_arm64_ver1.5.2.dmg`를 내려받아 엽니다. 디스크 이미지 창에서 `Fanak.app`을 **Applications**(응용 프로그램) 아이콘으로 드래그합니다. 복사가 끝나면 디스크 이미지를 추출하고 응용 프로그램 폴더에서 Fanak을 실행합니다.
+1. GitHub Releases에서 `Fanak_macOS_arm64_ver1.6.0.dmg`를 내려받아 엽니다. 디스크 이미지 창에서 `Fanak.app`을 **Applications**(응용 프로그램) 아이콘으로 드래그합니다. 복사가 끝나면 디스크 이미지를 추출하고 응용 프로그램 폴더에서 Fanak을 실행합니다.
 2. Fanak을 실행하고 Finder에서 파일을 창으로 끌어오거나 파일 선택을 누릅니다. Dock의 Fanak 아이콘 위에 파일을 놓아 파일을 가져올 수도 있습니다.
 3. 이미지·PDF·문서 기능 중 활성화된 기능을 선택하고 저장합니다. 원본 파일을 유지하며 결과는 원본과 같은 폴더에 새 이름으로 저장됩니다.
 4. 메뉴 막대의 Fanak 아이콘으로 창을 열거나, Finder에서 파일을 끄는 도중 단축키 `⌘⇧F`(기본값)를 누르면 커서 근처의 원형 빠른 메뉴에 파일을 놓을 수 있습니다.
@@ -16,7 +16,10 @@ Fanak은 Apple 개발자 공증을 받지 않은 배포본입니다. macOS가 �
 
 | 기능 | Mac에서의 사용 |
 |---|---|
-| 이미지 변환 | PNG, JPG, TIFF, BMP, GIF. HEIC 또는 WebP에서 불러오기도 가능 |
+| 이미지 변환 | PNG, JPG, TIFF, BMP, GIF, WebP, HEIC 읽기·저장 및 50% 즉시 축소 |
+| AI 배경 제거 | 로컬 U²-Net 피사체 분리, 투명 PNG 미리 보기, 여백 자동 자르기 |
+| 동영상·오디오 | MP4/MOV/WebM, MP3/WAV, 애니메이션 GIF, 첫 프레임 PNG, 720p/1080p, 영상 압축, 무음 |
+| PDF 내보내기 | 편집 가능한 DOCX, TXT, 페이지별 PDF 분할. 스캔 페이지는 OCR 시도, 복잡한 원본 배치는 달라질 수 있음 |
 | 자르기·DPI·크기 조절 | 영역 드래그, 픽셀 크기·비율, DPI 변경 및 픽셀 재조정. JPEG DPI만 변경할 때 이미지 재압축하지 않음 |
 | 이미지 압축 | JPEG 품질, PNG 무손실 및 JPEG·PNG 목표 용량 |
 | OCR | Apple Vision 글자 인식, 언어 선택, 편집·복사·TXT 저장, 일괄 추출 |
