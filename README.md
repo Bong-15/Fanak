@@ -4,15 +4,16 @@
 
 **[Windows 최신 버전 내려받기](https://github.com/Bong-15/Fanak/releases/latest)** ZIP을 풀어 `Fanak.exe`를 실행하면 됩니다. 사용법은 그 안의 `사용설명서.txt`에 있습니다.
 
-**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261220-macos-ver1.5.2)** Apple Silicon(M 시리즈)용 DMG 설치 파일을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
+**[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261222-macos-ver1.6)** Apple Silicon(M 시리즈)용 DMG 설치 파일을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
 
-현재 버전은 **261219 ver 1.5**입니다. 표기는 `src/SettingsWindow.cs`의 `Version`과 `src/AssemblyInfo.cs`, `package/사용설명서.txt`에 있습니다.
+현재 버전은 **261222 ver 1.6**입니다. AI 배경 제거, 동영상·오디오 도구, PDF → DOCX/TXT 및 페이지 분할, WebP/HEIC 저장과 50% 축소, 파일 형식별 원형 메뉴를 Windows와 macOS에서 지원합니다. AI 모델과 FFmpeg는 배포본에 포함되어 오프라인에서 작동합니다.
 
 ## 빌드
 
-Windows에 포함된 C# 컴파일러를 쓰므로 따로 설치할 것이 없습니다. 첫 빌드에서 PDF 처리 엔진인 QPDF의 공식 Windows 배포본을 내려받고 SHA256 체크섬을 확인합니다. 결과는 `dist/Fanak`에 만들어지며, 이 폴더 전체를 배포하면 됩니다.
+Windows에 포함된 C# 컴파일러 및 Python 3.12 환경을 사용합니다. 첫 빌드에서 QPDF 공식 배포본과 AI 모델을 내려받고 SHA256 체크섬을 확인합니다. 결과는 `dist/Fanak`에 만들어지며, 이 폴더 전체를 배포하면 됩니다.
 
 ```bash
+python -m pip install -r macos/requirements.txt pyinstaller==6.22.3
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 

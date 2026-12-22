@@ -2,9 +2,12 @@
 import importlib.metadata
 import plistlib
 import shutil
+import subprocess
 import sys
 from pathlib import Path
+import imageio_ffmpeg
 from fanak_core import APP_VERSION
+from fanak_advanced import VIDEO_EXTS, AUDIO_EXTS
 
 
 def configure(bundle):
@@ -17,7 +20,7 @@ def configure(bundle):
         LSApplicationCategoryType="public.app-category.utilities", LSMinimumSystemVersion="15.0", NSHighResolutionCapable=True,
         CFBundleDocumentTypes=[{
             "CFBundleTypeName": "Fanak 지원 파일", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
-            "CFBundleTypeExtensions": ["png", "jpg", "jpeg", "jfif", "tif", "tiff", "bmp", "gif", "webp", "heic", "heif", "pdf", "doc", "docx", "docm", "ppt", "pptx", "pptm", "xls", "xlsx", "xlsm", "csv", "tsv", "txt", "html", "htm", "rtf", "hwp", "hwt", "hwpx", "hwtx", "owpml", "hml", "hwpml"],
+            "CFBundleTypeExtensions": ["png", "jpg", "jpeg", "jfif", "tif", "tiff", "bmp", "gif", "webp", "heic", "heif", "pdf", "doc", "docx", "docm", "ppt", "pptx", "pptm", "xls", "xlsx", "xlsm", "csv", "tsv", "txt", "html", "htm", "rtf", "hwp", "hwt", "hwpx", "hwtx", "owpml", "hml", "hwpml"] + sorted(ext[1:] for ext in VIDEO_EXTS | AUDIO_EXTS),
         }],
     )
     with info_file.open("wb") as stream:
@@ -41,6 +44,12 @@ def license_files(destination):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(origin, target)
     (destination / "packages.txt").write_text("\n".join(index), encoding="utf-8")
+    for source in (Path(__file__).parent / "licenses").iterdir():
+        shutil.copy2(source, destination / source.name)
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    info = subprocess.check_output([ffmpeg, "-version"], stderr=subprocess.STDOUT)
+    info += subprocess.check_output([ffmpeg, "-L"], stderr=subprocess.STDOUT)
+    (destination / "FFmpeg-build.txt").write_bytes(info)
 
 
 if __name__ == "__main__":

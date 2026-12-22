@@ -406,6 +406,10 @@ namespace Fanak
             {
                 new ImageToolsWindow(files, action => OpenImageTool(files, action)).Show();
             }
+            else if (format == "BACKGROUND" && files.Length == 1)
+            {
+                new BackgroundWindow(files[0], Submit).Show();
+            }
             else
             {
                 Submit(new ConvertRequest { Files = files, Format = format, PdfDpi = _settings.DefaultDpi });
@@ -427,7 +431,7 @@ namespace Fanak
                 case Converter.ImageCompressAction: title = "이미지 압축 중"; break;
                 case Converter.OcrAction: title = "텍스트 인식 중"; break;
                 case Converter.ImageMergeAction: title = "이미지 병합 중"; break;
-                default: title = request.Format + "로 변환 중"; break;
+                default: title = Converter.Label(request.Format) + " 처리 중"; break;
             }
             if (_pending == 0)
             {

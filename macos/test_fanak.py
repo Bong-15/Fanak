@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 
 import fanak_core as core
 import fanak_documents as docs
+import fanak_advanced as advanced
 
 
 def picture(path, color, size=(240, 120), dpi=300):
@@ -146,6 +147,59 @@ def test_pdf_operations(tmp_path):
         with pikepdf.Pdf.open(result) as signed:
             assert "/SMask" in signed.pages[page - 1].Resources.XObject["/FanakSignature"]
     assert digest(a) == original
+
+
+def test_advanced_images_and_documents(tmp_path):
+    import shutil
+    source = tmp_path / "피사체.png"
+    shutil.copy2(core.resource("models/astronaut.png"), source)
+    original = digest(source)
+    result = advanced.run(source, "BACKGROUND", False)
+    image = core.load_image(result)
+    alpha = image.getchannel("A")
+    assert image.size == (512, 512) and alpha.getextrema() == (0, 255)
+    assert len([value for value in alpha.getdata() if value == 0]) > 10000
+    trimmed = advanced.run(source, "BACKGROUND")
+    assert core.load_image(trimmed).size == advanced.trim_background(image).size
+    assert core.load_image(advanced.run(source, "HALF")).size == (256, 256)
+    for action in ("WEBP", "HEIC"):
+        converted = core.image_convert(source, action)
+        assert core.load_image(converted).size == (512, 512)
+    assert digest(source) == original
+    pdf = create_pdf(tmp_path / "문서.pdf", 3)
+    txt = advanced.run(pdf, "PDFTXT")
+    assert all(f"FANAK page {number}" in txt.read_text(encoding="utf-8") for number in range(1, 4))
+    word = Document(advanced.run(pdf, "PDFDOCX"))
+    assert "FANAK page 1" in "\n".join(p.text for p in word.paragraphs)
+    pages = advanced.run(pdf, "PDFSPLIT")
+    assert len(pages) == 3 and all(core.pdf_page_count(page) == 1 for page in pages)
+
+
+def test_advanced_media(tmp_path):
+    import subprocess
+    import imageio_ffmpeg
+    source = tmp_path / "원본.mp4"
+    advanced.ffmpeg_command(["-f", "lavfi", "-i", "testsrc2=size=1280x1200:rate=6", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "1", "-c:v", "libx264", "-crf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", source])
+    original = digest(source)
+    for action in sorted(advanced.VIDEO_ACTIONS):
+        result = advanced.media_convert(source, action)
+        assert result.stat().st_size > 0
+        if action == "VIDCOMPRESS":
+            assert result.stat().st_size < source.stat().st_size
+        if action == "VIDGIF":
+            with Image.open(result) as image:
+                assert image.is_animated
+        if action == "FRAME":
+            assert Image.open(result).size == (1280, 1200)
+        if action in {"HD720", "HD1080", "MUTE", "MP3", "WAV"}:
+            info = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(result)], capture_output=True).stderr.decode("utf-8", "replace")
+            if action in {"HD720", "HD1080"}:
+                assert ("768x720" if action == "HD720" else "1152x1080") in info
+            if action == "MUTE":
+                assert "Audio:" not in info and "Video:" in info
+            if action in {"MP3", "WAV"}:
+                assert "Audio:" in info and "Video:" not in info
+    assert digest(source) == original
 
 
 def test_pdf_compression(tmp_path):
@@ -346,6 +400,21 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     assert widget.action_buttons["IMGMERGE"].isEnabled()
     assert not widget.action_buttons["PDFSIGN"].isEnabled()
     assert widget.palette is not None
+    from PySide6.QtCore import QPointF
+    widget.palette.configure([str(a)])
+    assert {"WEBP", "HEIC", "HALF", "BACKGROUND"} <= set(widget.palette.actions)
+    assert "PDFSPLIT" not in widget.palette.actions
+    assert not widget.palette.thumbnail.isNull()
+    assert widget.palette.selection(QPointF(225, 72)) == 0
+    assert widget.palette.selection(QPointF(225, 225)) == -1
+    assert not widget.palette.grab().isNull()
+    widget.palette.configure([str(create_pdf(tmp_path / "palette.pdf", 2))])
+    assert {"PDFDOCX", "PDFTXT", "PDFSPLIT"} <= set(widget.palette.actions)
+    assert "BACKGROUND" not in widget.palette.actions
+    widget.progress_ring.running(True)
+    assert widget.progress_ring.timer.isActive() and not widget.progress_ring.grab().isNull()
+    widget.progress_ring.running(False)
+    assert not widget.progress_ring.timer.isActive()
     from fanak_hotkeys import key_binding, serialize_keys
     from PySide6.QtCore import QPoint
     widget.stop_hotkey()

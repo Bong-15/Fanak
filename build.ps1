@@ -1,5 +1,6 @@
 # Builds the ready-to-copy folder dist\Fanak with the C# compiler included in Windows.
-# No SDK or other installation is required.
+# Python 3.12 with the advanced engine dependencies is required for packaging.
+param([string]$PythonExe = 'python')
 $ErrorActionPreference = 'Stop'
 
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -41,4 +42,18 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)" }
 
 Copy-Item -Path (Join-Path $root 'package\*') -Destination $out -Force
 & (Join-Path $root 'tools\BundleQpdf.ps1') -Destination (Join-Path $out 'qpdf')
+& $PythonExe (Join-Path $root 'macos\fetch_model.py')
+if ($LASTEXITCODE -ne 0) { throw 'AI model preparation failed' }
+Push-Location (Join-Path $root 'macos')
+try {
+    & $PythonExe -m PyInstaller --noconfirm --clean --onedir --console --name FanakAdvanced `
+        --distpath (Join-Path $out 'advanced') --workpath (Join-Path $root 'dist\advanced-build') `
+        --add-data 'models/u2netp.onnx:models' --collect-all onnxruntime --collect-all imageio_ffmpeg `
+        --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pillow_heif --collect-all pikepdf `
+        --collect-all jakal_hwpx windows_advanced.py
+    if ($LASTEXITCODE -ne 0) { throw 'Advanced engine packaging failed' }
+    & $PythonExe -c "from pathlib import Path; from configure_bundle import license_files; import sys; license_files(Path(sys.argv[1]))" (Join-Path $out 'ThirdPartyLicenses')
+    if ($LASTEXITCODE -ne 0) { throw 'Third-party license collection failed' }
+} finally { Pop-Location }
+Copy-Item (Join-Path $root 'macos\THIRD_PARTY.md') (Join-Path $out 'ThirdParty-Notice.md') -Force
 Write-Output "Built: $out"

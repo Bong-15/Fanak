@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using File = System.IO.File;
 
@@ -36,6 +39,7 @@ namespace Fanak
         private readonly Canvas _menu;
         private readonly List<Path> _sectors = new List<Path>();
         private readonly TextBlock _centerText;
+        private readonly Image _thumbnail = new Image { Width = 65, Height = 53, Stretch = Stretch.Uniform };
         private string[] _files;
         private List<string> _formats = new List<string>();
         private string _message;
@@ -117,6 +121,7 @@ namespace Fanak
             _formats = new List<string>();
             _message = null;
             _selected = -1;
+            _thumbnail.Source = null;
         }
 
         private void OnDragEnter(object sender, DragEventArgs e)
@@ -202,7 +207,8 @@ namespace Fanak
             if (_formats.Count == 0) return -1;
             double dx = position.X - MenuSize / 2;
             double dy = position.Y - MenuSize / 2;
-            if (Math.Sqrt(dx * dx + dy * dy) < InnerRadius) return -1;
+            double radius = Math.Sqrt(dx * dx + dy * dy);
+            if (radius < InnerRadius || radius > OuterRadius + 15) return -1;
 
             double step = 360.0 / _formats.Count;
             double angle = (Math.Atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
@@ -275,7 +281,7 @@ namespace Fanak
                     Text = Converter.Label(_formats[i]),
                     Foreground = TextBrush,
                     FontFamily = MenuFont,
-                    FontSize = 17,
+                    FontSize = _formats.Count > 12 ? 13 : 16,
                     FontWeight = FontWeights.SemiBold
                 };
                 label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -292,6 +298,36 @@ namespace Fanak
                 Fill = CenterBrush,
                 Margin = new Thickness(center.X - InnerRadius + 4, center.Y - InnerRadius + 4, 0, 0)
             });
+            _thumbnail.Source = null;
+            if (_files != null && _files.Length == 1 && Converter.KindOf(_files[0]) == FileKind.Image)
+            {
+                try
+                {
+                    var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.DecodePixelWidth = 100; bitmap.UriSource = new Uri(_files[0]); bitmap.EndInit(); bitmap.Freeze();
+                    _thumbnail.Source = bitmap;
+                }
+                catch (Exception) { }
+            }
+            else if (_files != null && _files.Length == 1 && Converter.KindOf(_files[0]) == FileKind.Pdf)
+            {
+                string[] files = _files;
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        BitmapSource image = Converter.ReadPdfSignPreview(files[0], 1, CancellationToken.None).Image;
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (ReferenceEquals(_files, files)) { _thumbnail.Source = image; UpdateCenterText(); }
+                        }));
+                    }
+                    catch (Exception) { }
+                });
+            }
+            Canvas.SetLeft(_thumbnail, center.X - _thumbnail.Width / 2);
+            Canvas.SetTop(_thumbnail, center.Y - 53);
+            _menu.Children.Add(_thumbnail);
             _menu.Children.Add(_centerText);
             UpdateCenterText();
         }
@@ -307,13 +343,15 @@ namespace Fanak
             else if (_selected >= 0 && _formats[_selected] == Converter.SignatureAction) _centerText.Text = "서명 추출\n배경 제거";
             else if (_selected >= 0 && _formats[_selected] == Converter.PdfSignAction) _centerText.Text = "PDF 서명\n위치 · 크기";
             else if (_selected >= 0 && _formats[_selected] == Converter.ImageToolsAction) _centerText.Text = "이미지 도구\n크기 · OCR 등";
-            else if (_selected >= 0) _centerText.Text = _formats[_selected] + "로 변환";
+            else if (_selected >= 0) _centerText.Text = Converter.Description(_formats[_selected]);
             else if (_files != null && _files.Length > 1) _centerText.Text = _files.Length + "개 파일\n놓으면 취소";
             else if (_files != null) _centerText.Text = Shorten(System.IO.Path.GetFileName(_files[0])) + "\n놓으면 취소";
 
             _centerText.Measure(new Size(_centerText.Width, double.PositiveInfinity));
             Canvas.SetLeft(_centerText, (MenuSize - _centerText.Width) / 2);
-            Canvas.SetTop(_centerText, (MenuSize - _centerText.DesiredSize.Height) / 2);
+            bool preview = _selected < 0 && _thumbnail.Source != null && _message == null;
+            _thumbnail.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+            Canvas.SetTop(_centerText, (MenuSize - _centerText.DesiredSize.Height) / 2 + (preview ? 28 : 0));
         }
 
         private static string Shorten(string name)

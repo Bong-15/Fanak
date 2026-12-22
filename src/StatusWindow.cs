@@ -8,6 +8,8 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
+using Ellipse = System.Windows.Shapes.Ellipse;
 using System.Windows.Threading;
 
 namespace Fanak
@@ -32,6 +34,8 @@ namespace Fanak
         private readonly TextBlock _name = new TextBlock { Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock _detail = new TextBlock { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 72, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly ProgressBar _bar = new ProgressBar { Height = 4, Margin = new Thickness(0, 10, 0, 0), BorderThickness = new Thickness(0) };
+        private readonly Ellipse _ring = new Ellipse { Width = 40, Height = 40, StrokeThickness = 2.5, StrokeDashArray = new DoubleCollection { 8, 8 }, StrokeDashCap = PenLineCap.Round, Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(.5, .5) };
+        private readonly RotateTransform _ringRotation = new RotateTransform();
         private readonly StackPanel _buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         private readonly Button _closeButton;
         private readonly DispatcherTimer _clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -69,6 +73,8 @@ namespace Fanak
             _detail.Foreground = muted;
             _bar.Foreground = (Brush)Application.Current.FindResource("Accent");
             _bar.Background = (Brush)Application.Current.FindResource("Line");
+            _ring.Stroke = _bar.Foreground;
+            _ring.RenderTransform = _ringRotation;
 
             _closeButton = new Button { Content = "✕", MinWidth = 0, Width = 26, Height = 26, Padding = new Thickness(0), FontSize = 11, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Top };
             _closeButton.Click += (s, e) => HideCard();
@@ -86,7 +92,10 @@ namespace Fanak
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
             Grid.SetColumn(words, 1);
             Grid.SetColumn(_closeButton, 2);
-            top.Children.Add(icon);
+            var badge = new Grid { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Top };
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            badge.Children.Add(icon); badge.Children.Add(_ring);
+            top.Children.Add(badge);
             top.Children.Add(words);
             top.Children.Add(_closeButton);
 
@@ -138,6 +147,8 @@ namespace Fanak
             _progress = "";
             _bar.Visibility = Visibility.Visible;
             _bar.IsIndeterminate = true;
+            _ring.Visibility = Visibility.Visible;
+            _ringRotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.5)) { RepeatBehavior = RepeatBehavior.Forever });
             _closeButton.Visibility = Visibility.Collapsed;
             SetButtons(new Button[] { MakeButton("취소", false, RequestCancel) });
             _elapsed.Restart();
@@ -231,6 +242,8 @@ namespace Fanak
             _detail.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
             _bar.IsIndeterminate = false;
             _bar.Visibility = Visibility.Collapsed;
+            _ringRotation.BeginAnimation(RotateTransform.AngleProperty, null);
+            _ring.Visibility = Visibility.Collapsed;
             _closeButton.Visibility = Visibility.Visible;
             SetButtons(buttons);
             ShowCard();

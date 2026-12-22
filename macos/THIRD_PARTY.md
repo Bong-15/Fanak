@@ -1,4 +1,4 @@
-# Fanak for macOS — third-party notices
+# Fanak — third-party notices
 
 The macOS app bundles unmodified third-party libraries. Their package metadata and available license texts are included in `Fanak.app/Contents/Resources/ThirdPartyLicenses/`.
 
@@ -7,5 +7,7 @@ The macOS app bundles unmodified third-party libraries. Their package metadata a
 - [pikepdf](https://github.com/pikepdf/pikepdf) (MPL 2.0), [QPDF](https://github.com/qpdf/qpdf), [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [PDFium](https://pdfium.googlesource.com/pdfium/), [pypdf](https://github.com/py-pdf/pypdf), [pdfplumber](https://github.com/jsvine/pdfplumber).
 - [python-docx](https://github.com/python-openxml/python-docx), [openpyxl](https://openpyxl.readthedocs.io/), [jakal-hwpx](https://github.com/Ahnd6474/jakal-hwpx) (MIT), [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/), [markdownify](https://github.com/matthewwithanm/python-markdownify), [markdown-it-py](https://github.com/executablebooks/markdown-it-py), [striprtf](https://github.com/joshy/striprtf).
 - [PyObjC](https://github.com/ronaldoussoren/pyobjc), [Python](https://www.python.org/), [.NET runtime](https://github.com/dotnet/runtime).
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) and [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache-2.0), model `u2netp.onnx` distributed via [rembg's pinned model release](https://github.com/danielgatis/rembg/releases/tag/v0.0.0). The model runs on the user's device. The NASA astronaut image from [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut) is used for build tests only (public-domain NASA photograph).
+- [imageio-ffmpeg 0.8.2](https://github.com/imageio/imageio-ffmpeg/tree/v0.8.2) invokes a separately packaged FFmpeg executable. [Exact binary provenance and SHA-256 values](https://github.com/imageio/imageio-ffmpeg/blob/v0.8.2/tools/ffmpeg-sources.json). Windows uses [Gyan FFmpeg 9.0.2 essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2), GPL v3 or later ([FFmpeg source release](https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz), [Gyan build information](https://www.gyan.dev/ffmpeg/builds/)); Apple Silicon uses [OSXExperts FFmpeg 9.0](https://www.osxexperts.net/) ([FFmpeg source release](https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz)). FFmpeg's license and build configuration are included with the packages.
 
 LibreOffice is a separately installed application. Apple Vision and system frameworks are supplied by macOS. The app does not distribute or transmit user documents to outside services.
