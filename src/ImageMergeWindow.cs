@@ -35,7 +35,7 @@ namespace Fanak
 
         public ImageMergeWindow(string[] files, int defaultDpi, Action<ConvertRequest> submit)
         {
-            _files = files.OrderBy(file => Path.GetFileName(file), StringComparer.CurrentCultureIgnoreCase).ToArray();
+            _files = files.OrderBy(file => Path.GetFileName(file), NaturalOrder.Instance).ToArray();
             _submit = submit;
             Title = "이미지 병합";
             Width = 820;

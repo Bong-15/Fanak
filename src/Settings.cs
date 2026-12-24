@@ -23,6 +23,9 @@ namespace Fanak
         public int DefaultDpi = DefaultDpiValue;
         public bool NotifyOnDone = true;
         public bool AutoCheckUpdates = true;
+        // A release the user chose not to hear about again, and when GitHub was last asked.
+        public string SkippedVersion = "";
+        public DateTime LastUpdateCheck;
         public bool IsFirstRun;
 
         private static string PortablePath
@@ -39,6 +42,8 @@ namespace Fanak
         {
             var settings = new AppSettings();
             string path = File.Exists(PortablePath) ? PortablePath : File.Exists(ProfilePath) ? ProfilePath : null;
+            // A program folder that became read-only leaves an old copy behind while saves go to the profile.
+            if (path == PortablePath && File.Exists(ProfilePath) && File.GetLastWriteTimeUtc(ProfilePath) > File.GetLastWriteTimeUtc(PortablePath)) path = ProfilePath;
             if (path == null)
             {
                 settings.IsFirstRun = true;
@@ -87,6 +92,8 @@ namespace Fanak
                 NotifyOnDone = value != "0";
             }
             else if (key == "auto_check_updates") AutoCheckUpdates = value != "0";
+            else if (key == "skipped_version") SkippedVersion = value;
+            else if (key == "last_update_check") DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out LastUpdateCheck);
         }
 
         private string Serialize()
@@ -96,7 +103,8 @@ namespace Fanak
             text.Append("default_dpi=").Append(DefaultDpi.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
             text.Append("notify_on_done=").Append(NotifyOnDone ? "1" : "0").Append("\r\n");
             text.Append("auto_check_updates=").Append(AutoCheckUpdates ? "1" : "0").Append("\r\n");
-
+            if (SkippedVersion.Length > 0) text.Append("skipped_version=").Append(SkippedVersion).Append("\r\n");
+            if (LastUpdateCheck != default(DateTime)) text.Append("last_update_check=").Append(LastUpdateCheck.ToString("o", CultureInfo.InvariantCulture)).Append("\r\n");
             return text.ToString();
         }
 
@@ -131,9 +139,17 @@ namespace Fanak
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string ValueName = "FanakConvert";
 
+        // Tells Windows sign-in apart from someone opening the app, which deserves a visible answer.
+        public const string BackgroundArgument = "--background";
+
+        private static string ExePath
+        {
+            get { return Assembly.GetEntryAssembly().Location; }
+        }
+
         private static string ExeCommand
         {
-            get { return "\"" + Assembly.GetEntryAssembly().Location + "\""; }
+            get { return "\"" + ExePath + "\" " + BackgroundArgument; }
         }
 
         public static bool IsEnabled
@@ -156,15 +172,21 @@ namespace Fanak
             }
         }
 
-        // If the folder was moved, the registered path would otherwise point nowhere.
+        // If the folder was moved, the registered path would otherwise point nowhere. A copy opened from a USB stick
+        // must not take over from an installed one that still works.
         public static void RefreshPath()
         {
-            if (!IsEnabled) return;
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
-            {
-                if ((string)key.GetValue(ValueName) == ExeCommand) return;
-            }
-            Set(true);
+            string command;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey)) command = key == null ? null : key.GetValue(ValueName) as string;
+            if (command == null || command == ExeCommand) return;
+            string registered = command.StartsWith("\"", StringComparison.Ordinal) ? command.Split('"')[1] : command;
+            if (ShouldReplace(registered, ExePath, UpdatePackage.LocalInstallDirectory, File.Exists(registered))) Set(true);
+        }
+
+        internal static bool ShouldReplace(string registered, string current, string localInstall, bool registeredExists)
+        {
+            return !registeredExists || string.Equals(registered, current, StringComparison.OrdinalIgnoreCase) ||
+                UpdatePackage.SameDirectory(Path.GetDirectoryName(current), localInstall);
         }
     }
 

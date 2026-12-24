@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
+using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using File = System.IO.File;
 
@@ -18,35 +16,57 @@ namespace Fanak
     // so a hotkey drag that is not a file drag (such as a selection box) shows nothing.
     internal sealed class RadialWindow : Window
     {
-        private const double MenuSize = 392;
-        private const double InnerRadius = 67;
-        private const double OuterRadius = 176;
-        private const double GapDegrees = .55;
-        private const double GroupGapDegrees = .85;
+        private const double MenuSize = 440;
+        private const double CenterRadius = 78;
+        private const double InnerRadius = 88;
+        private const double OuterRadius = 190;
+        private const double SelectedRadius = 204;
+        // A drop a little outside the ring still counts.
+        private const double ReachRadius = 218;
+        private const double CornerRadius = 7;
+        // The empty space on each side between the formats and the tools.
+        private const double GroupGapDegrees = 10;
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
 
-        private static readonly Brush ImageBrush = Frozen(Color.FromRgb(39, 49, 62));
-        private static readonly Brush DocumentBrush = Frozen(Color.FromRgb(43, 55, 69));
-        private static readonly Brush ToolBrush = Frozen(Color.FromRgb(48, 60, 73));
-        private static readonly Brush HoverBrush = Frozen(Color.FromRgb(248, 166, 82));
-        private static readonly Brush DisabledBrush = Frozen(Color.FromRgb(39, 49, 62));
-        private static readonly Brush CenterBrush = Frozen(Color.FromRgb(20, 28, 38));
-        private static readonly Brush TextBrush = Frozen(Color.FromRgb(245, 247, 250));
-        private static readonly Brush SelectedTextBrush = Frozen(Color.FromRgb(23, 30, 40));
-        private static readonly Brush RimBrush = Frozen(Color.FromRgb(73, 88, 103));
+        private static readonly Brush PieceBrush = Brushes.White;
+        private static readonly Brush HoverBrush = Frozen(Color.FromRgb(0x1F, 0x4E, 0x79));
+        private static readonly Brush DividerBrush = Frozen(Color.FromRgb(0xDC, 0xE3, 0xEC));
+        private static readonly Brush TextBrush = Frozen(Color.FromRgb(0x1B, 0x26, 0x36));
+        private static readonly Brush IconBrush = Frozen(Color.FromRgb(0x41, 0x64, 0x8A));
+        private static readonly Brush HintBrush = Frozen(Color.FromRgb(0x59, 0x68, 0x7A));
         private static readonly FontFamily MenuFont = new FontFamily("Segoe UI, Malgun Gothic");
 
         private readonly Canvas _menu;
-        private readonly List<Path> _sectors = new List<Path>();
-        private readonly List<TextBlock> _labels = new List<TextBlock>();
+        private readonly List<Label> _labels = new List<Label>();
+        private readonly List<Divider> _dividers = new List<Divider>();
+        private readonly Path _highlight = new Path { Fill = HoverBrush, Stroke = HoverBrush, StrokeThickness = CornerRadius * 2, StrokeLineJoin = PenLineJoin.Round, Visibility = Visibility.Collapsed };
         private readonly TextBlock _centerText;
-        private readonly Image _thumbnail = new Image { Width = 47, Height = 43, Stretch = Stretch.Uniform };
+        private readonly Image _fox = new Image { Source = Theme.LargeIcon, Stretch = Stretch.Uniform };
         private string[] _files;
         private List<string> _formats = new List<string>();
         private string _message;
+        private int _skipped;
         private int _selected = -1;
+
+        // Formats come first in _formats, then the tools; each group is drawn as one piece.
+        private int _formatCount;
+        private double _step, _start, _groupGap;
+
+        private sealed class Label
+        {
+            public StackPanel Panel;
+            public TextBlock Icon, Text;
+            public TranslateTransform Shift;
+            public double Angle;
+        }
+
+        private sealed class Divider
+        {
+            public Line Line;
+            public int Before, After;
+        }
 
         public event Action<string[], string> FormatChosen;
 
@@ -68,7 +88,7 @@ namespace Fanak
             _menu = new Canvas { Width = MenuSize, Height = MenuSize, Opacity = 0, IsHitTestVisible = false };
             _centerText = new TextBlock
             {
-                Width = InnerRadius * 2 - 20,
+                Width = CenterRadius * 2 - 24,
                 Foreground = TextBrush,
                 FontFamily = MenuFont,
                 FontSize = 13,
@@ -123,14 +143,15 @@ namespace Fanak
             _files = null;
             _formats = new List<string>();
             _message = null;
+            _skipped = 0;
             _selected = -1;
-            _thumbnail.Source = null;
         }
 
         private void OnDragEnter(object sender, DragEventArgs e)
         {
             e.Handled = true;
-            string[] files = ReadFiles(e.Data);
+            int skipped;
+            string[] files = ReadFiles(e.Data, out skipped);
             if (files == null)
             {
                 e.Effects = DragDropEffects.None;
@@ -140,8 +161,9 @@ namespace Fanak
             if (_files == null)
             {
                 _files = files;
-                MenuPlan plan = Converter.Plan(files);
-                _formats = plan.Formats;
+                _skipped = skipped;
+                MenuPlan plan = files.Length == 0 ? new MenuPlan { Message = "폴더 대신\n파일을 끌어 주세요" } : Converter.Plan(files);
+                _formats = plan.Sectors;
                 _message = plan.Message;
                 BuildMenu();
                 _menu.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(90)));
@@ -178,213 +200,177 @@ namespace Fanak
             if (format != null && handler != null) handler(files, format);
         }
 
-        private static string[] ReadFiles(IDataObject data)
+        // Empty when only folders came along, and null when this is not a file drag at all.
+        private static string[] ReadFiles(IDataObject data, out int skipped)
         {
+            skipped = 0;
             if (!data.GetDataPresent(DataFormats.FileDrop)) return null;
             var paths = data.GetData(DataFormats.FileDrop) as string[];
             if (paths == null) return null;
             string[] files = paths.Where(File.Exists).ToArray();
-            return files.Length > 0 ? files : null;
+            skipped = paths.Length - files.Length;
+            return paths.Length > 0 ? files : null;
         }
 
         // Reports a copy, never a move: Explorer would delete the original after a move, and it must stay put.
         private void UpdateSelection(DragEventArgs e)
         {
-            int selected = SectorAt(e.GetPosition(this));
-            if (selected != _selected)
-            {
-                _selected = selected;
-                for (int i = 0; i < _sectors.Count; i++)
-                {
-                    _sectors[i].Fill = i == _selected ? HoverBrush : RestBrush(_formats[i]);
-                    _labels[i].Foreground = i == _selected ? SelectedTextBrush : TextBrush;
-                }
-                UpdateCenterText();
-            }
-
+            Select(SectorAt(e.GetPosition(this)));
             if (_selected < 0) e.Effects = DragDropEffects.None;
             else if ((e.AllowedEffects & DragDropEffects.Copy) != 0) e.Effects = DragDropEffects.Copy;
             else if ((e.AllowedEffects & DragDropEffects.Link) != 0) e.Effects = DragDropEffects.Link;
             else e.Effects = DragDropEffects.None;
         }
 
+        private void Select(int selected)
+        {
+            if (selected == _selected) return;
+            _selected = selected;
+            ShowSelection();
+        }
+
+        private void ShowSelection()
+        {
+            var center = new Point(MenuSize / 2, MenuSize / 2);
+            _highlight.Visibility = _selected >= 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_selected >= 0) _highlight.Data = Piece(center, SelectedRadius, From(_selected), From(_selected) + _step);
+            for (int i = 0; i < _labels.Count; i++)
+            {
+                Label label = _labels[i];
+                bool on = i == _selected;
+                label.Text.Foreground = on ? Brushes.White : TextBrush;
+                if (label.Icon != null) label.Icon.Foreground = on ? Brushes.White : IconBrush;
+                label.Shift.X = on ? 5 * Math.Cos(label.Angle * Math.PI / 180) : 0;
+                label.Shift.Y = on ? 5 * Math.Sin(label.Angle * Math.PI / 180) : 0;
+            }
+            foreach (Divider divider in _dividers)
+                divider.Line.Visibility = divider.Before == _selected || divider.After == _selected ? Visibility.Collapsed : Visibility.Visible;
+            UpdateCenter();
+        }
+
+        // The nearest item in that direction, so the gap between the groups belongs to its neighbours too.
         private int SectorAt(Point position)
         {
             if (_formats.Count == 0) return -1;
             double dx = position.X - MenuSize / 2;
             double dy = position.Y - MenuSize / 2;
             double radius = Math.Sqrt(dx * dx + dy * dy);
-            if (radius < InnerRadius || radius > OuterRadius + 15) return -1;
+            if (radius < CenterRadius || radius > ReachRadius) return -1;
 
-            double step = 360.0 / _formats.Count;
-            double angle = (Math.Atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
-            return (int)Math.Round(angle / step) % _formats.Count;
+            double angle = Math.Atan2(dy, dx) * 180 / Math.PI;
+            return Enumerable.Range(0, _formats.Count).OrderBy(i => Math.Abs(Math.IEEERemainder(angle - From(i) - _step / 2, 360))).First();
         }
 
-        private enum MenuGroup { Image, Document, Tool }
-
-        // Crop and DPI open a window instead of converting right away, so they form a group of their own.
-        private static MenuGroup GroupOf(string format)
+        private double From(int index)
         {
-            if (format == Converter.CropAction || format == Converter.DpiAction || format == Converter.SignatureAction || format == Converter.ImageToolsAction) return MenuGroup.Tool;
-            return format == "PDF" || format == "MD" || format == "DOCX" || format == "HWP" || format == "XLSX" ||
-                format == Converter.MergeAction || format == Converter.PageEditAction || format == Converter.CompressAction || format == Converter.PdfSignAction ? MenuGroup.Document : MenuGroup.Image;
+            return _start + index * _step + (index >= _formatCount ? _groupGap : 0);
         }
 
-        private static Brush RestBrush(string format)
+        // Every item is equally wide, and the first group sits centred at the top.
+        private void Arrange()
         {
-            switch (GroupOf(format))
-            {
-                case MenuGroup.Tool: return ToolBrush;
-                case MenuGroup.Document: return DocumentBrush;
-                default: return ImageBrush;
-            }
-        }
-
-        // The wider gap only falls where one group meets the next.
-        private double GapBetween(int first, int second)
-        {
-            return GroupOf(_formats[first]) == GroupOf(_formats[second]) ? GapDegrees : GroupGapDegrees;
+            int count = _formats.Count;
+            _formatCount = _formats.Count(f => ActionInfo.GroupOf(f) == ActionGroup.Format);
+            bool two = _formatCount > 0 && _formatCount < count;
+            if (!two) _formatCount = count;
+            _groupGap = two ? GroupGapDegrees : 0;
+            _step = (360 - _groupGap * 2) / Math.Max(1, count);
+            _start = -90 - _formatCount * _step / 2;
         }
 
         private void BuildMenu()
         {
             _menu.Children.Clear();
-            _sectors.Clear();
             _labels.Clear();
+            _dividers.Clear();
+            Arrange();
             var center = new Point(MenuSize / 2, MenuSize / 2);
-            var backing = new Ellipse { Width = (OuterRadius + 1) * 2, Height = (OuterRadius + 1) * 2, Fill = CenterBrush, Stroke = RimBrush, StrokeThickness = 1 };
-            Canvas.SetLeft(backing, center.X - OuterRadius - 1);
-            Canvas.SetTop(backing, center.Y - OuterRadius - 1);
-            _menu.Children.Add(backing);
+            int count = _formats.Count;
+            bool two = _formatCount < count;
 
-            if (_formats.Count == 0)
+            // Only this layer has a shadow. It never changes while the menu is open, so moving the pointer stays cheap.
+            var pieces = new Canvas { Width = MenuSize, Height = MenuSize, Effect = new DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Direction = 270, Opacity = .28, Color = Color.FromRgb(0x1B, 0x26, 0x36) } };
+            if (two)
             {
-                var ring = new Path
-                {
-                    Data = new CombinedGeometry(GeometryCombineMode.Exclude,
-                        new EllipseGeometry(center, OuterRadius, OuterRadius),
-                        new EllipseGeometry(center, InnerRadius, InnerRadius)),
-                    Fill = DisabledBrush
-                };
-                _menu.Children.Add(ring);
+                pieces.Children.Add(PiecePath(Piece(center, OuterRadius, From(0), From(_formatCount - 1) + _step)));
+                pieces.Children.Add(PiecePath(Piece(center, OuterRadius, From(_formatCount), From(count - 1) + _step)));
             }
+            else pieces.Children.Add(new Path { Data = Ring(center, InnerRadius, OuterRadius), Fill = PieceBrush });
+            pieces.Children.Add(new Path { Data = new EllipseGeometry(center, CenterRadius, CenterRadius), Fill = PieceBrush });
+            _menu.Children.Add(pieces);
 
-            double step = 360.0 / Math.Max(1, _formats.Count);
-            for (int i = 0; i < _formats.Count; i++)
+            for (int i = 0; i < count && count > 1; i++)
             {
-                double middle = -90 + i * step;
-                int previous = (i + _formats.Count - 1) % _formats.Count;
-                int next = (i + 1) % _formats.Count;
-                var sector = new Path
-                {
-                    Data = Sector(center, InnerRadius, OuterRadius, middle - step / 2 + GapBetween(previous, i), middle + step / 2 - GapBetween(i, next)),
-                    Fill = RestBrush(_formats[i])
-                };
-                _sectors.Add(sector);
-                _menu.Children.Add(sector);
+                if (two && (i == 0 || i == _formatCount)) continue;
+                Point inner = Polar(center, InnerRadius + 9, From(i)), outer = Polar(center, OuterRadius - 9, From(i));
+                var line = new Line { X1 = inner.X, Y1 = inner.Y, X2 = outer.X, Y2 = outer.Y, Stroke = DividerBrush, StrokeThickness = 1.4 };
+                _dividers.Add(new Divider { Line = line, Before = (i + count - 1) % count, After = i });
+                _menu.Children.Add(line);
             }
+            _menu.Children.Add(_highlight);
 
-            for (int i = 0; i < _formats.Count; i++)
+            for (int i = 0; i < count; i++)
             {
-                var label = new TextBlock
+                double angle = From(i) + _step / 2;
+                string name = ActionInfo.SectorLabel(_formats[i]), icon = ActionInfo.Icon(_formats[i]);
+                var label = new Label { Angle = angle, Shift = new TranslateTransform() };
+                label.Panel = new StackPanel { RenderTransform = label.Shift };
+                if (icon != null)
                 {
-                    Text = MenuLabel(_formats[i]),
-                    Foreground = TextBrush,
-                    FontFamily = MenuFont,
-                    FontSize = _formats.Count > 12 ? 11.5 : _formats.Count > 9 ? 13 : 15,
-                    FontWeight = FontWeights.SemiBold,
-                    Width = Math.Min(85, 2 * ((InnerRadius + OuterRadius) / 2) * Math.Sin(Math.PI / _formats.Count) - 7),
-                    TextAlignment = TextAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap
-                };
-                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Point spot = Polar(center, (InnerRadius + OuterRadius) / 2, -90 + i * step);
-                Canvas.SetLeft(label, spot.X - label.DesiredSize.Width / 2);
-                Canvas.SetTop(label, spot.Y - label.DesiredSize.Height / 2);
-                _menu.Children.Add(label);
+                    label.Icon = new TextBlock { Text = icon, FontFamily = Ui.IconFont, FontSize = 21, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 6) };
+                    label.Panel.Children.Add(label.Icon);
+                }
+                label.Text = new TextBlock { Text = name, FontFamily = MenuFont, FontSize = icon != null ? 13 : name.Length <= 5 ? 17 : 14, FontWeight = icon != null ? FontWeights.SemiBold : FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center };
+                label.Panel.Children.Add(label.Text);
+                label.Panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Point spot = Polar(center, (InnerRadius + OuterRadius) / 2 + 2, angle);
+                Canvas.SetLeft(label.Panel, spot.X - label.Panel.DesiredSize.Width / 2);
+                Canvas.SetTop(label.Panel, spot.Y - label.Panel.DesiredSize.Height / 2);
+                _menu.Children.Add(label.Panel);
                 _labels.Add(label);
             }
-
-            _menu.Children.Add(new Ellipse
-            {
-                Width = (InnerRadius - 2) * 2,
-                Height = (InnerRadius - 2) * 2,
-                Fill = CenterBrush,
-                Stroke = RimBrush, StrokeThickness = 1,
-                Margin = new Thickness(center.X - InnerRadius + 2, center.Y - InnerRadius + 2, 0, 0)
-            });
-            _thumbnail.Source = null;
-            if (_files != null && _files.Length == 1 && Converter.KindOf(_files[0]) == FileKind.Image)
-            {
-                try
-                {
-                    var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.DecodePixelWidth = 100; bitmap.UriSource = new Uri(_files[0]); bitmap.EndInit(); bitmap.Freeze();
-                    _thumbnail.Source = bitmap;
-                }
-                catch (Exception) { }
-            }
-            else if (_files != null && _files.Length == 1 && Converter.KindOf(_files[0]) == FileKind.Pdf)
-            {
-                string[] files = _files;
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        BitmapSource image = Converter.ReadPdfSignPreview(files[0], 1, CancellationToken.None).Image;
-                        Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            if (ReferenceEquals(_files, files)) { _thumbnail.Source = image; UpdateCenterText(); }
-                        }));
-                    }
-                    catch (Exception) { }
-                });
-            }
-            Canvas.SetLeft(_thumbnail, center.X - _thumbnail.Width / 2);
-            Canvas.SetTop(_thumbnail, center.Y - 49);
-            _menu.Children.Add(_thumbnail);
+            _menu.Children.Add(_fox);
             _menu.Children.Add(_centerText);
-            UpdateCenterText();
+            ShowSelection();
         }
 
-        private void UpdateCenterText()
+        private static Path PiecePath(Geometry data)
         {
-            if (_message != null) _centerText.Text = _message;
-            else if (_selected >= 0 && _formats[_selected] == Converter.CropAction) _centerText.Text = "이미지 자르기";
-            else if (_selected >= 0 && _formats[_selected] == Converter.DpiAction) _centerText.Text = "DPI 설정";
-            else if (_selected >= 0 && _formats[_selected] == Converter.MergeAction) _centerText.Text = "PDF 병합\n순서 지정";
-            else if (_selected >= 0 && _formats[_selected] == Converter.PageEditAction) _centerText.Text = "PDF\n페이지 편집";
-            else if (_selected >= 0 && _formats[_selected] == Converter.CompressAction) _centerText.Text = "PDF 압축";
-            else if (_selected >= 0 && _formats[_selected] == Converter.SignatureAction) _centerText.Text = "서명 추출\n배경 제거";
-            else if (_selected >= 0 && _formats[_selected] == Converter.PdfSignAction) _centerText.Text = "PDF 서명\n위치 · 크기";
-            else if (_selected >= 0 && _formats[_selected] == Converter.ImageToolsAction) _centerText.Text = "이미지 도구\n크기 · OCR 등";
-            else if (_selected >= 0) _centerText.Text = Converter.Description(_formats[_selected]);
-            else if (_files != null && _files.Length > 1) _centerText.Text = _files.Length + "개 파일\n놓으면 취소";
-            else if (_files != null) _centerText.Text = Shorten(System.IO.Path.GetFileName(_files[0])) + "\n놓으면 취소";
-
-            _centerText.Measure(new Size(_centerText.Width, double.PositiveInfinity));
-            Canvas.SetLeft(_centerText, (MenuSize - _centerText.Width) / 2);
-            bool preview = _selected < 0 && _thumbnail.Source != null && _message == null;
-            _thumbnail.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
-            Canvas.SetTop(_centerText, (MenuSize - _centerText.DesiredSize.Height) / 2 + (preview ? 24 : 0));
+            return new Path { Data = data, Fill = PieceBrush, Stroke = PieceBrush, StrokeThickness = CornerRadius * 2, StrokeLineJoin = PenLineJoin.Round };
         }
 
-        private static string Shorten(string name)
+        private void UpdateCenter()
         {
-            return name.Length <= 16 ? name : name.Substring(0, 15) + "…";
-        }
-
-        private static string MenuLabel(string action)
-        {
-            switch (action)
+            _centerText.Inlines.Clear();
+            if (_message != null) AddCenterLine(_message, 13, TextBrush, true);
+            else if (_selected >= 0)
             {
-                case Converter.PageEditAction: return "페이지\n편집";
-                case "PDFSPLIT": return "페이지\n분할";
-                case "BACKGROUND": return "AI\n배경 제거";
-                case Converter.ImageToolsAction: return "이미지\n도구";
-                default: return Converter.Label(action);
+                string title = ActionInfo.Title(_formats[_selected]);
+                AddCenterLine(title, title.Length > 8 ? 13 : 15, TextBrush, true);
+                AddCenterLine(ActionInfo.Description(_formats[_selected], _files != null && _files.All(f => Converter.KindOf(f) == FileKind.Pdf)), 11.5, HintBrush, false);
             }
+            else
+            {
+                if (_files != null && _files.Length > 1) AddCenterLine(_files.Length + "개 파일", 14, TextBrush, true);
+                if (_skipped > 0) AddCenterLine("폴더 등 " + _skipped + "개 제외", 11.5, HintBrush, false);
+            }
+
+            bool words = _centerText.Inlines.Count > 0;
+            _centerText.Visibility = words ? Visibility.Visible : Visibility.Collapsed;
+            _centerText.Measure(new Size(_centerText.Width, double.PositiveInfinity));
+            double text = words ? _centerText.DesiredSize.Height : 0, fox = words ? 58 : 88, gap = words ? 3 : 0;
+            double top = (MenuSize - fox - gap - text) / 2;
+            _fox.Width = _fox.Height = fox;
+            Canvas.SetLeft(_fox, (MenuSize - fox) / 2);
+            Canvas.SetTop(_fox, top);
+            Canvas.SetLeft(_centerText, (MenuSize - _centerText.Width) / 2);
+            Canvas.SetTop(_centerText, top + fox + gap);
+        }
+
+        private void AddCenterLine(string text, double size, Brush brush, bool strong)
+        {
+            if (_centerText.Inlines.Count > 0) _centerText.Inlines.Add(new System.Windows.Documents.LineBreak());
+            _centerText.Inlines.Add(new System.Windows.Documents.Run(text) { FontSize = size, Foreground = brush, FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal });
         }
 
         private static Point Polar(Point center, double radius, double degrees)
@@ -393,14 +379,22 @@ namespace Fanak
             return new Point(center.X + radius * Math.Cos(radians), center.Y + radius * Math.Sin(radians));
         }
 
-        private static Geometry Sector(Point center, double inner, double outer, double from, double to)
+        private static Geometry Ring(Point center, double inner, double outer)
         {
-            bool large = to - from > 180;
-            var figure = new PathFigure { StartPoint = Polar(center, inner, from), IsClosed = true };
-            figure.Segments.Add(new LineSegment(Polar(center, outer, from), true));
-            figure.Segments.Add(new ArcSegment(Polar(center, outer, to), new Size(outer, outer), 0, large, SweepDirection.Clockwise, true));
-            figure.Segments.Add(new LineSegment(Polar(center, inner, to), true));
-            figure.Segments.Add(new ArcSegment(Polar(center, inner, from), new Size(inner, inner), 0, large, SweepDirection.Counterclockwise, true));
+            return new CombinedGeometry(GeometryCombineMode.Exclude, new EllipseGeometry(center, outer, outer), new EllipseGeometry(center, inner, inner));
+        }
+
+        // Drawn smaller by the corner radius; the round-joined outline of that width then gives the piece its rounded corners.
+        private static Geometry Piece(Point center, double outerEdge, double from, double to)
+        {
+            double inner = InnerRadius + CornerRadius, outer = outerEdge - CornerRadius;
+            if (to - from >= 359.9) return Ring(center, inner, outer);
+            double innerInset = Math.Asin(CornerRadius / inner) * 180 / Math.PI, outerInset = Math.Asin(CornerRadius / outer) * 180 / Math.PI;
+            var figure = new PathFigure { StartPoint = Polar(center, inner, from + innerInset), IsClosed = true };
+            figure.Segments.Add(new LineSegment(Polar(center, outer, from + outerInset), true));
+            figure.Segments.Add(new ArcSegment(Polar(center, outer, to - outerInset), new Size(outer, outer), 0, to - from - outerInset * 2 > 180, SweepDirection.Clockwise, true));
+            figure.Segments.Add(new LineSegment(Polar(center, inner, to - innerInset), true));
+            figure.Segments.Add(new ArcSegment(Polar(center, inner, from + innerInset), new Size(inner, inner), 0, to - from - innerInset * 2 > 180, SweepDirection.Counterclockwise, true));
             var geometry = new PathGeometry();
             geometry.Figures.Add(figure);
             return geometry;

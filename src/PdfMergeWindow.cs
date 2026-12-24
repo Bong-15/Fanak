@@ -28,7 +28,7 @@ namespace Fanak
             hint.Margin = new Thickness(0, 4, 0, 12);
             panel.Children.Add(hint);
 
-            foreach (string file in files.OrderBy(f => Path.GetFileName(f), StringComparer.CurrentCultureIgnoreCase))
+            foreach (string file in files.OrderBy(f => Path.GetFileName(f), NaturalOrder.Instance))
                 _files.Items.Add(new ListBoxItem { Content = Path.GetFileName(file), Tag = file, ToolTip = file, Padding = new Thickness(8, 6, 8, 6), Cursor = Cursors.Hand });
             var order = new DockPanel();
             var direction = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };

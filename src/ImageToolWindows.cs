@@ -33,10 +33,9 @@ namespace Fanak
 
         private void AddTool(StackPanel panel, string label, string description, string action, Action<string> choose)
         {
-            var button = new Button { Content = label, HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
-            button.Click += (s, e) => { Close(); choose(action); };
+            Button button = Ui.Tile(label, description, () => { Close(); choose(action); }, ActionInfo.Icon(action));
+            button.Margin = new Thickness(0, 10, 0, 0);
             panel.Children.Add(button);
-            panel.Children.Add(Ui.Hint(description));
         }
     }
 

@@ -32,19 +32,31 @@ namespace Fanak
                 return 0;
             }
 
-            bool isFirst;
-            using (var mutex = new Mutex(true, @"Local\Fanak.SingleInstance", out isFirst))
+            bool background = args.Contains(AutoStart.BackgroundArgument);
+            using (var mutex = new Mutex(false, @"Local\Fanak.SingleInstance"))
             {
+                // Owning it is what counts: the updater holds the same mutex for a moment without being the app.
+                bool isFirst;
+                try { isFirst = mutex.WaitOne(0); }
+                catch (AbandonedMutexException) { isFirst = true; }
                 if (!isFirst)
                 {
                     // Opening the exe again is the easiest way back to a tray app, so show its settings.
-                    Signal(TrayApp.ShowSettingsEventName);
+                    if (!background) Signal(TrayApp.ShowSettingsEventName);
                     return 0;
                 }
+                AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("예기치 않은 종료: " + e.ExceptionObject);
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 Theme.Apply(app);
-                using (new TrayApp(app))
+                using (var tray = new TrayApp(app, background))
                 {
+                    // One window failing should not take the tray app and the running conversions with it.
+                    app.DispatcherUnhandledException += (s, e) =>
+                    {
+                        e.Handled = true;
+                        Log.Write("예기치 않은 오류: " + e.Exception);
+                        tray.ReportError(e.Exception.Message);
+                    };
                     app.Run();
                 }
                 GC.KeepAlive(mutex);
@@ -68,12 +80,24 @@ namespace Fanak
 
         private static int RunCli(string[] args)
         {
+            try { return RunCliRequest(args); }
+            catch (Exception ex)
+            {
+                if (!(ex is FormatException || ex is OverflowException || ex is IndexOutOfRangeException || ex is ArgumentException || ex is NotSupportedException || ex is IOException)) throw;
+                Log.Write("명령줄 실행 실패: " + ex.Message);
+                return 1;
+            }
+        }
+
+        private static int RunCliRequest(string[] args)
+        {
             var request = new ConvertRequest { Format = args[1] };
             var files = new List<string>();
             var signatures = new List<PdfSignaturePlacement>();
             var resize = new ImageResizeOptions();
             var imageCompress = new ImageCompressOptions();
             var imageMerge = new ImageMergeOptions();
+            var figure = new FigureOptions();
             for (int i = 2; i < args.Length; i++)
             {
                 if (args[i] == "--dpi" && i + 1 < args.Length) request.Dpi = int.Parse(args[++i], CultureInfo.InvariantCulture);
@@ -130,7 +154,7 @@ namespace Fanak
                 else if (args[i] == "--output-format" && i + 1 < args.Length)
                 {
                     string target = args[++i].ToUpperInvariant();
-                    resize.Format = imageCompress.Format = imageMerge.Format = target == "JPEG" ? "JPG" : target;
+                    figure.Format = resize.Format = imageCompress.Format = imageMerge.Format = target == "JPEG" ? "JPG" : target;
                 }
                 else if (args[i] == "--quality" && i + 1 < args.Length)
                 {
@@ -158,6 +182,16 @@ namespace Fanak
                 {
                     if (!int.TryParse(args[++i], out imageMerge.Dpi)) { Log.Write("이미지 DPI가 올바르지 않습니다."); return 1; }
                 }
+                else if (args[i] == "--figure-width" && i + 1 < args.Length) figure.WidthMm = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (args[i] == "--gray") figure.Gray = true;
+                else if (args[i] == "--no-trim") figure.Trim = false;
+                else if (args[i] == "--a4" && i + 1 < args.Length) request.ImagePdf = new ImagePdfOptions { FitA4 = true, MarginMm = double.Parse(args[++i], CultureInfo.InvariantCulture) };
+                // A password on the command line would show up in the process list.
+                else if (args[i] == "--password-stdin")
+                {
+                    using (var reader = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false))) request.Password = reader.ReadLine();
+                }
+                else if (args[i] == "--set-password") request.SetPassword = true;
                 else if (args[i] == "--labels") imageMerge.Labels = true;
                 else if (args[i] == "--transparent") imageMerge.Transparent = true;
                 else if (args[i] == "--ocr-language" && i + 1 < args.Length) request.OcrLanguage = args[++i];
@@ -168,6 +202,9 @@ namespace Fanak
             request.ImageResize = resize;
             request.ImageCompress = imageCompress;
             request.ImageMerge = imageMerge;
+            if (request.Dpi.HasValue) figure.Dpi = request.Dpi.Value;
+            if (figure.Format == "JPG" || request.Format.ToUpperInvariant() != Converter.FigureAction) figure.Format = "TIFF";
+            request.Figure = figure;
 
             int failures = 0;
             try
@@ -190,7 +227,7 @@ namespace Fanak
         }
     }
 
-    // Conversions run one at a time on their own thread, so the mouse hook on the UI thread never lags.
+    // Conversions run one at a time on their own thread, so the windows stay responsive.
     internal sealed class ConversionQueue
     {
         private readonly BlockingCollection<ConvertRequest> _jobs = new BlockingCollection<ConvertRequest>();
@@ -273,11 +310,13 @@ namespace Fanak
         private string _note;
         private int _failed;
         private int _pending;
+        private bool _cancelled;
+        private readonly List<ConvertRequest> _retry = new List<ConvertRequest>();
         private bool _checkingUpdates;
         private UpdateWindow _updateWindow;
         private readonly DispatcherTimer _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
 
-        public TrayApp(Application app)
+        public TrayApp(Application app, bool background)
         {
             _app = app;
             _dispatcher = Dispatcher.CurrentDispatcher;
@@ -302,6 +341,8 @@ namespace Fanak
             };
 
             var menu = new WinForms.ContextMenuStrip();
+            menu.Items.Add("파일 선택하여 변환…", null, (s, e) => PickAndChoose());
+            menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("설정", null, (s, e) => ShowSettings(SettingsWindow.GeneralTab));
             menu.Items.Add("사용법", null, (s, e) => ShowSettings(SettingsWindow.GuideTab));
             menu.Items.Add("서명 관리", null, (s, e) => ShowSettings(SettingsWindow.SignatureTab));
@@ -348,12 +389,24 @@ namespace Fanak
                 _settings.Save();
                 ShowSettings(SettingsWindow.GuideTab);
             }
-            else if (_settings.NotifyOnDone)
+            else if (_settings.NotifyOnDone && !background)
             {
                 ShowBalloon("Fanak 변환기 실행 중", "파일을 끌다가 " + HotkeyInfo.Label(_settings.HotkeyKeys) + " 키를 누르면 메뉴가 열립니다.", WinForms.ToolTipIcon.None);
             }
             _updateTimer.Tick += (s, e) => { _updateTimer.Interval = TimeSpan.FromHours(8); if (_settings.AutoCheckUpdates) CheckUpdates(false); };
             _updateTimer.Start();
+            Task.Run(() => UpdateService.CleanLeftovers(AppDomain.CurrentDomain.BaseDirectory, Path.GetTempPath(), DateTime.UtcNow.AddDays(-1)));
+        }
+
+        public void ReportError(string message)
+        {
+            if (_pending == 0) _status.ShowFailed(0, 1, message, null);
+        }
+
+        private void PickAndChoose()
+        {
+            string[] files = ActionWindow.PickFiles(null);
+            if (files != null) new ActionWindow(files, OnFormatChosen).Show();
         }
 
         private void WaitForSignal(string eventName, Action action)
@@ -381,12 +434,16 @@ namespace Fanak
         {
             if (_updateWindow != null) { if (manual) _updateWindow.Activate(); return; }
             if (_checkingUpdates) return;
+            if (!manual && DateTime.UtcNow - _settings.LastUpdateCheck.ToUniversalTime() < TimeSpan.FromHours(20)) return;
             _checkingUpdates = true;
             try
             {
                 var release = await Task.Run(() => UpdateService.Check(CancellationToken.None));
+                _settings.LastUpdateCheck = DateTime.UtcNow;
+                _settings.Save();
+                if (!manual && release != null && release.Version.ToString() == _settings.SkippedVersion) return;
                 if (release == null) { if (manual) MessageBox.Show("현재 최신 버전입니다.", "Fanak 업데이트"); return; }
-                _updateWindow = new UpdateWindow(release, InstallUpdate);
+                _updateWindow = new UpdateWindow(release, InstallUpdate, () => { _settings.SkippedVersion = release.Version.ToString(); _settings.Save(); }, !manual);
                 _updateWindow.Closed += (s, e) => _updateWindow = null;
                 _updateWindow.Show();
             }
@@ -415,6 +472,26 @@ namespace Fanak
             if (format == Converter.DpiAction)
             {
                 new DpiWindow(files, _settings.DefaultDpi, Submit).Show();
+            }
+            else if (format == Converter.MoreAction)
+            {
+                new ActionWindow(files, OnFormatChosen).Show();
+            }
+            else if (format == Converter.FigureAction)
+            {
+                new FigureWindow(files, _settings.DefaultDpi, Submit).Show();
+            }
+            else if (format == Converter.PasswordAction)
+            {
+                new PdfPasswordWindow(files, Submit).Show();
+            }
+            else if (format == Converter.SearchableAction)
+            {
+                new SearchablePdfWindow(files, Submit).Show();
+            }
+            else if (format == "PDF" && files.Length > 1 && files.All(f => Converter.KindOf(f) == FileKind.Image))
+            {
+                new ImagePdfWindow(files, Submit).Show();
             }
             else if (format == Converter.CropAction)
             {
@@ -475,33 +552,55 @@ namespace Fanak
                 case Converter.ImageCompressAction: title = "이미지 압축 중"; break;
                 case Converter.OcrAction: title = "텍스트 인식 중"; break;
                 case Converter.ImageMergeAction: title = "이미지 병합 중"; break;
+                case Converter.FigureAction: title = "논문 그림 저장 중"; break;
+                case Converter.SearchableAction: title = "PDF에 글자 넣는 중"; break;
+                case Converter.PasswordAction: title = request.SetPassword ? "PDF 암호 설정 중" : "PDF 암호 해제 중"; break;
                 default: title = Converter.Label(request.Format) + " 처리 중"; break;
             }
+            if (request.Figure != null) request.Figure.LowResolution.Clear();
             if (_pending == 0)
             {
-                _cancel.Dispose();
-                _cancel = new CancellationTokenSource();
                 _outputs.Clear();
+                _retry.Clear();
                 _firstError = null;
                 _note = null;
                 _failed = 0;
                 _status.BeginWork(title, request.Files[0]);
             }
+            else if (_cancelled) _status.BeginWork(title, request.Files[0]);
+            _cancelled = false;
             _pending++;
             SetStatus("변환 중…");
             request.Cancel = _cancel.Token;
             request.FileStarted = (file, index, total) => _dispatcher.BeginInvoke(new Action(() =>
             {
+                if (request.Cancel.IsCancellationRequested) return;
                 _status.SetTitle(title);
                 _status.SetFile(file, index, total, _pending - 1);
+            }));
+            request.PageStarted = (page, pages) => _dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!request.Cancel.IsCancellationRequested) _status.SetPage(page, pages);
             }));
             _queue.Enqueue(request);
         }
 
         private void CancelAll()
         {
-            _cancel.Cancel();
-            OfficePdf.StopActive();
+            CancellationTokenSource cancelled = _cancel;
+            // Work added from here on is new work and must not inherit the cancellation.
+            _cancel = new CancellationTokenSource();
+            _cancelled = true;
+            // Stopping a program waits for it to end, which would freeze the card.
+            Task.Run(() =>
+            {
+                try
+                {
+                    cancelled.Cancel();
+                    OfficePdf.StopActive();
+                }
+                catch (Exception ex) { Log.Write("취소 중 오류: " + ex.Message); }
+            });
         }
 
         private void OpenImageTool(string[] files, string action)
@@ -517,7 +616,7 @@ namespace Fanak
             }
         }
 
-        // Large images decode off the UI thread so the mouse hook does not stall the whole system's pointer.
+        // Large images decode off the UI thread so nothing freezes meanwhile.
         private void OpenImageEditor(string file, string name, Func<BitmapSource, Window> create)
         {
             Task.Run(() => Converter.LoadUpright(file)).ContinueWith(task =>
@@ -538,19 +637,33 @@ namespace Fanak
             _pending--;
             _outputs.AddRange(outputs);
             _failed += failed;
+            if (failed > 0) _retry.Add(job.ForRetry());
+            if (job.Figure != null && job.Figure.LowResolution.Count > 0)
+                _note = "픽셀이 모자란 그림: " + string.Join(", ", job.Figure.LowResolution);
             if (_firstError == null) _firstError = error;
             if (job.Dpi.HasValue) _note = job.Dpi.Value + " DPI로 저장된 것을 확인했습니다.";
             if (job.CompressionBefore > 0)
                 _note = PdfCompressWindow.FormatSize(job.CompressionBefore) + " → " + PdfCompressWindow.FormatSize(job.CompressionAfter) +
                     " (" + (100.0 * (job.CompressionBefore - job.CompressionAfter) / job.CompressionBefore).ToString("0.#") + "% 감소)";
+            if (job.OcrPages > 0) _note = job.OcrPagesTotal + "쪽 중 " + job.OcrPages + "쪽에 글자를 넣었습니다.";
             if (_pending > 0) return;
 
             SetStatus("대기 중");
             string last = _outputs.LastOrDefault();
-            if (_failed > 0) _status.ShowFailed(_outputs.Count, _failed, _firstError, last);
-            else if (_cancel.IsCancellationRequested) _status.ShowCancelled(_outputs.Count, last);
+            if (_failed > 0) _status.ShowFailed(_outputs.Count, _failed, _firstError, last, Retry);
+            else if (_cancelled) _status.ShowCancelled(_outputs.Count, last);
             else if (_outputs.Count > 0 && _settings.NotifyOnDone) _status.ShowDone(_outputs.ToList(), _note);
             else _status.HideCard();
+        }
+
+        private void Retry()
+        {
+            foreach (ConvertRequest request in _retry.ToArray())
+            {
+                // A wrong password fails the same way again, so it is asked for once more.
+                if (request.Format == Converter.PasswordAction) new PdfPasswordWindow(request.Files, Submit).Show();
+                else Submit(request);
+            }
         }
 
         private void ShowBalloon(string title, string text, WinForms.ToolTipIcon icon)

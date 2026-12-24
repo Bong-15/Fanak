@@ -143,6 +143,26 @@ namespace Fanak
             catch { TryCleanup(work); throw; }
         }
 
+        // An interrupted update or a killed conversion leaves its temporary files behind, up to 300 MB each.
+        internal static void CleanLeftovers(string install, string temp, DateTime olderThanUtc)
+        {
+            try
+            {
+                // A backup may be the only copy of a file, so nothing goes unless the installation is complete.
+                if (UpdatePackage.Managed.All(name => File.Exists(Path.Combine(install, name)) || Directory.Exists(Path.Combine(install, name))))
+                    foreach (string folder in Directory.GetDirectories(install, ".fanak-update-*"))
+                        if (Directory.GetLastWriteTimeUtc(folder) < olderThanUtc) TryCleanup(folder);
+                foreach (string path in Directory.GetFileSystemEntries(temp, "fanak-*"))
+                {
+                    if (!Regex.IsMatch(Path.GetFileName(path), @"^fanak-(updater-)?[0-9a-f]{32}(\.png)?$", RegexOptions.IgnoreCase) || File.GetLastWriteTimeUtc(path) >= olderThanUtc) continue;
+                    if (Directory.Exists(path)) TryCleanup(path);
+                    else Converter.TryDelete(path);
+                }
+            }
+            catch (IOException ex) { Log.Write("임시 파일 정리 실패: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { Log.Write("임시 파일 정리 실패: " + ex.Message); }
+        }
+
         internal static void TryCleanup(string work)
         {
             try { if (Directory.Exists(work)) Directory.Delete(UpdatePackage.ExtendedPath(Path.GetFullPath(work)), true); }

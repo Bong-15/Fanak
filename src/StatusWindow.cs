@@ -33,9 +33,16 @@ namespace Fanak
         private readonly TextBlock _title = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock _name = new TextBlock { Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock _detail = new TextBlock { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap, MaxHeight = 72, TextTrimming = TextTrimming.CharacterEllipsis };
-        private readonly ProgressBar _bar = new ProgressBar { Height = 4, Margin = new Thickness(0, 10, 0, 0), BorderThickness = new Thickness(0) };
-        private readonly Ellipse _ring = new Ellipse { Width = 40, Height = 40, StrokeThickness = 2.5, StrokeDashArray = new DoubleCollection { 8, 8 }, StrokeDashCap = PenLineCap.Round, Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(.5, .5) };
+        private readonly ProgressBar _bar = new ProgressBar { Height = 5, Margin = new Thickness(0, 10, 0, 0), BorderThickness = new Thickness(0) };
+        private readonly Ellipse _ring = new Ellipse { Width = 48, Height = 48, StrokeThickness = 2.5, StrokeDashArray = new DoubleCollection { 9.5, 9.5 }, StrokeDashCap = PenLineCap.Round, Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(.5, .5) };
         private readonly RotateTransform _ringRotation = new RotateTransform();
+        private readonly TextBlock _markText = new TextBlock { Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        // Says how it ended by shape as well as colour.
+        private readonly Border _mark = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), BorderBrush = Brushes.White, BorderThickness = new Thickness(1.5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed };
+        private static readonly Brush DoneBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x7D, 0x32));
+        private static readonly Brush PartialBrush = new SolidColorBrush(Color.FromRgb(0xB2, 0x6A, 0x00));
+        private static readonly Brush FailedBrush = new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28));
+        private static readonly Brush CancelledBrush = new SolidColorBrush(Color.FromRgb(0x5C, 0x5C, 0x66));
         private readonly StackPanel _buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         private readonly Button _closeButton;
         private readonly DispatcherTimer _clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -43,6 +50,7 @@ namespace Fanak
         private readonly DispatcherTimer _hideTimer = new DispatcherTimer();
         private readonly Stopwatch _elapsed = new Stopwatch();
         private string _progress = "";
+        private string _pages = "";
         private bool _cancelling;
 
         public StatusWindow(Action cancel, Action openLog)
@@ -76,7 +84,7 @@ namespace Fanak
             _ring.Stroke = _bar.Foreground;
             _ring.RenderTransform = _ringRotation;
 
-            _closeButton = new Button { Content = "✕", MinWidth = 0, Width = 26, Height = 26, Padding = new Thickness(0), FontSize = 11, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Top };
+            _closeButton = new Button { Content = "✕", ToolTip = "닫기", MinWidth = 0, Width = 26, Height = 26, Padding = new Thickness(0), FontSize = 11, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Top };
             _closeButton.Click += (s, e) => HideCard();
 
             var words = new StackPanel { Margin = new Thickness(12, 0, 6, 0) };
@@ -88,13 +96,14 @@ namespace Fanak
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             top.ColumnDefinitions.Add(new ColumnDefinition());
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var icon = new Image { Source = Theme.AppIcon, Width = 32, Height = 32, VerticalAlignment = VerticalAlignment.Top };
+            var icon = new Image { Source = Theme.LargeIcon, Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Top };
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
             Grid.SetColumn(words, 1);
             Grid.SetColumn(_closeButton, 2);
-            var badge = new Grid { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Top };
+            var badge = new Grid { Width = 48, Height = 48, VerticalAlignment = VerticalAlignment.Top };
             icon.VerticalAlignment = VerticalAlignment.Center;
-            badge.Children.Add(icon); badge.Children.Add(_ring);
+            _mark.Child = _markText;
+            badge.Children.Add(icon); badge.Children.Add(_ring); badge.Children.Add(_mark);
             top.Children.Add(badge);
             top.Children.Add(words);
             top.Children.Add(_closeButton);
@@ -109,10 +118,10 @@ namespace Fanak
                 Background = Brushes.White,
                 BorderBrush = (Brush)Application.Current.FindResource("Line"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(14, 12, 12, 12),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 14, 14, 14),
                 Margin = new Thickness(ShadowSpace),
-                Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.22 },
+                Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.2, Color = Color.FromRgb(0x1B, 0x26, 0x36) },
                 Child = body
             };
 
@@ -145,9 +154,11 @@ namespace Fanak
             _title.Text = title;
             SetName(firstFile);
             _progress = "";
+            _pages = "";
             _bar.Visibility = Visibility.Visible;
             _bar.IsIndeterminate = true;
             _ring.Visibility = Visibility.Visible;
+            _mark.Visibility = Visibility.Collapsed;
             _ringRotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.5)) { RepeatBehavior = RepeatBehavior.Forever });
             _closeButton.Visibility = Visibility.Collapsed;
             SetButtons(new Button[] { MakeButton("취소", false, RequestCancel) });
@@ -168,6 +179,7 @@ namespace Fanak
         {
             if (_cancelling) return;
             SetName(file);
+            _pages = "";
             _progress = total > 1 ? index + " / " + total + "개" : "";
             if (jobsWaiting > 0) _progress += (_progress.Length > 0 ? " · " : "") + "대기 " + jobsWaiting + "건";
             _bar.IsIndeterminate = total <= 1;
@@ -179,12 +191,25 @@ namespace Fanak
             ShowProgress();
         }
 
+        public void SetPage(int page, int pages)
+        {
+            if (_cancelling) return;
+            _pages = page + " / " + pages + "쪽";
+            if (_bar.IsIndeterminate || _progress.Length == 0)
+            {
+                _bar.IsIndeterminate = false;
+                _bar.Maximum = pages;
+                _bar.Value = page - 1;
+            }
+            ShowProgress();
+        }
+
         private void ShowProgress()
         {
             string clock = (int)_elapsed.Elapsed.TotalMinutes + ":" + _elapsed.Elapsed.Seconds.ToString("00");
             _detail.Text = _cancelling
                 ? "진행 중인 파일을 멈추고 있습니다. 조금 걸릴 수 있습니다."
-                : (_progress.Length > 0 ? _progress + " · " : "") + clock;
+                : (_progress.Length > 0 ? _progress + " · " : "") + (_pages.Length > 0 ? _pages + " · " : "") + clock;
         }
 
         private void RequestCancel()
@@ -202,24 +227,25 @@ namespace Fanak
             var buttons = new List<Button>();
             if (outputs.Count == 1) buttons.Add(MakeButton("파일 열기", true, () => OpenFile(last)));
             buttons.Add(MakeButton("폴더 열기", outputs.Count > 1, () => OpenFolder(last)));
-            Finish("저장 완료", outputs.Count == 1 ? Path.GetFileName(last) : outputs.Count + "개 파일", note, buttons, DoneStays);
+            Finish("저장 완료", outputs.Count == 1 ? Path.GetFileName(last) : outputs.Count + "개 파일", note, buttons, DoneStays, "✓", DoneBrush);
         }
 
-        public void ShowFailed(int succeeded, int failed, string error, string lastOutput)
+        public void ShowFailed(int succeeded, int failed, string error, string lastOutput, Action retry = null)
         {
             var buttons = new List<Button>();
+            if (retry != null) buttons.Add(MakeButton("다시 시도", true, () => { HideCard(); retry(); }));
             buttons.Add(MakeButton("변환 기록", false, _openLog));
             if (lastOutput != null) buttons.Add(MakeButton("폴더 열기", false, () => OpenFolder(lastOutput)));
             string summary = succeeded > 0 ? "성공 " + succeeded + "개, 실패 " + failed + "개" : failed > 1 ? failed + "개 파일" : "";
             // Nothing else records that this happened, so it waits to be read.
-            Finish("변환 실패", summary, error, buttons, TimeSpan.Zero);
+            Finish(succeeded > 0 ? "일부 실패" : "변환 실패", summary, error, buttons, TimeSpan.Zero, "!", succeeded > 0 ? PartialBrush : FailedBrush);
         }
 
         public void ShowCancelled(int kept, string lastOutput)
         {
             var buttons = new List<Button>();
             if (lastOutput != null) buttons.Add(MakeButton("폴더 열기", false, () => OpenFolder(lastOutput)));
-            Finish("변환 취소", kept > 0 ? "이미 끝난 " + kept + "개는 남겨 두었습니다." : "저장된 파일은 없습니다.", null, buttons, CancelledStays);
+            Finish("변환 취소", kept > 0 ? "이미 끝난 " + kept + "개는 남겨 두었습니다." : "저장된 파일은 없습니다.", null, buttons, CancelledStays, "–", CancelledBrush);
         }
 
         public void HideCard()
@@ -231,7 +257,7 @@ namespace Fanak
             Hide();
         }
 
-        private void Finish(string title, string name, string detail, IList<Button> buttons, TimeSpan stays)
+        private void Finish(string title, string name, string detail, IList<Button> buttons, TimeSpan stays, string mark, Brush color)
         {
             _showTimer.Stop();
             _clock.Stop();
@@ -244,6 +270,9 @@ namespace Fanak
             _bar.Visibility = Visibility.Collapsed;
             _ringRotation.BeginAnimation(RotateTransform.AngleProperty, null);
             _ring.Visibility = Visibility.Collapsed;
+            _markText.Text = mark;
+            _mark.Background = color;
+            _mark.Visibility = Visibility.Visible;
             _closeButton.Visibility = Visibility.Visible;
             SetButtons(buttons);
             ShowCard();

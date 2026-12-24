@@ -22,6 +22,8 @@ namespace Fanak
     internal sealed class MenuPlan
     {
         public List<string> Formats = new List<string>();
+        // What the radial menu draws. It holds MoreAction when not everything fits.
+        public List<string> Sectors = new List<string>();
         public string Message;
     }
 
@@ -49,8 +51,33 @@ namespace Fanak
         public ImageMergeOptions ImageMerge;
         public string OcrLanguage;
         public string OcrText;
+        public FigureOptions Figure;
+        public ImagePdfOptions ImagePdf;
+        // Never logged and never passed on a command line.
+        public string Password;
+        public bool SetPassword;
+        // Filled while running, so the status card can offer to run just these again.
+        public readonly List<string> FailedFiles = new List<string>();
         public CancellationToken Cancel;
         public Action<string, int, int> FileStarted;
+        public Action<int, int> PageStarted;
+        public int OcrPages;
+        public int OcrPagesTotal;
+
+        // Merges need every input; everything else can repeat just the files that failed.
+        public ConvertRequest ForRetry()
+        {
+            bool whole = Format == Converter.MergeAction || Format == Converter.ImageMergeAction || ImagePdf != null || FailedFiles.Count == 0 ||
+                (Format == "PDF" && Files.All(f => Converter.KindOf(f) == FileKind.Image));
+            return new ConvertRequest
+            {
+                Files = whole ? Files : FailedFiles.ToArray(), Format = Format, Dpi = Dpi, PdfDpi = PdfDpi, Resample = Resample, Crop = Crop,
+                PdfPages = PdfPages, ExtractPages = ExtractPages, Compression = Compression, SignatureThreshold = SignatureThreshold,
+                TrimSignature = TrimSignature, SignatureFile = SignatureFile, SignatureBitmap = SignatureBitmap, BackgroundBitmap = BackgroundBitmap,
+                SignaturePlacements = SignaturePlacements, ImageResize = ImageResize, ImageCompress = ImageCompress, ImageMerge = ImageMerge,
+                OcrLanguage = OcrLanguage, OcrText = OcrText, Figure = Figure, ImagePdf = ImagePdf, Password = Password, SetPassword = SetPassword
+            };
+        }
     }
 
     internal sealed class PdfSignPreview
@@ -75,10 +102,16 @@ namespace Fanak
         public const string ImageCompressAction = "IMGCOMPRESS";
         public const string OcrAction = "OCR";
         public const string ImageMergeAction = "IMGMERGE";
+        public const string FigureAction = "FIGURE";
+        public const string PasswordAction = "PDFPASSWORD";
+        public const string SearchableAction = "PDFOCR";
+        public const string MoreAction = "MORE";
         public const string KeepFormat = "ORIGINAL";
         public const int MinDpi = 1;
         public const int MaxDpi = 2400;
         public const int DefaultPdfDpi = 300;
+        // One bitmap has to stay below the 2 GB limit of a managed array: 4 bytes a pixel, with room to spare.
+        private const long MaxRenderPixels = 250000000;
 
         private static readonly HashSet<string> ImageExts = new HashSet<string>(
             new[] { "png", "jpg", "jpeg", "jfif", "bmp", "tif", "tiff", "gif", "webp", "heic", "heif", "ico" },
@@ -95,8 +128,8 @@ namespace Fanak
         };
 
         // The menu draws these in order, so formats of a kind stay side by side.
-        private static readonly string[] ImageTargets = { "PNG", "JPG", "TIFF", "BMP", "GIF", "WEBP", "HEIC", "PDF", "HALF", "BACKGROUND", CropAction, DpiAction };
-        private static readonly string[] PdfTargets = { "PNG", "JPG", "TIFF", "MD", "PDFDOCX", "PDFTXT", "PDFSPLIT", DpiAction };
+        private static readonly string[] ImageTargets = { "PNG", "JPG", "TIFF", "BMP", "GIF", "WEBP", "HEIC", "PDF", "HALF", "BACKGROUND", CropAction, FigureAction, DpiAction };
+        private static readonly string[] PdfTargets = { "PNG", "JPG", "TIFF", "MD", "PDFDOCX", "PDFTXT", "PDFSPLIT", FigureAction, DpiAction };
         private static readonly string[] DelimitedTargets = { "XLSX", "MD" };
 
         private static string Ext(string path)
@@ -141,6 +174,7 @@ namespace Fanak
             if (action == MergeAction) return "PDF 병합";
             if (action == PageEditAction) return "페이지 편집";
             if (action == CompressAction) return "PDF 압축";
+            if (action == SearchableAction) return "검색 가능한 PDF";
             if (action == SignatureAction) return "서명 추출";
             if (action == PdfSignAction) return "서명 삽입";
             if (action == ImageToolsAction) return "이미지 도구";
@@ -159,25 +193,6 @@ namespace Fanak
                 case "MUTE": return "무음";
             }
             return action;
-        }
-
-        public static string Description(string action)
-        {
-            switch (action)
-            {
-                case "BACKGROUND": return "AI 피사체 분리\n투명 PNG";
-                case "HALF": return "가로·세로\n50% 축소";
-                case "PDFDOCX": return "Word 변환\n편집 또는 레이아웃";
-                case "PDFTXT": return "PDF 텍스트 추출\n스캔 OCR";
-                case "PDFSPLIT": return "페이지마다\nPDF 저장";
-                case "VIDGIF": return "동영상에서\n애니메이션 GIF";
-                case "FRAME": return "첫 프레임을\nPNG로 저장";
-                case "HD720": case "HD1080": return Label(action) + " 이하\nMP4 영상";
-                case "VIDCOMPRESS": return "영상 용량 줄이기\nMP4";
-                case "MUTE": return "음성 제거\nMP4";
-                case "MP3": case "WAV": return Label(action) + "\n오디오 저장";
-                default: return Label(action) + " 변환";
-            }
         }
 
         // Formats offered are the ones every dropped file can be converted to.
@@ -233,9 +248,15 @@ namespace Fanak
                     plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PdfSignAction);
             }
             if (kinds.Count == 1 && kinds[0] == FileKind.Pdf)
+            {
                 plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), CompressAction);
+                plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), PasswordAction);
+                plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), SearchableAction);
+            }
             if (kinds.Count == 1 && kinds[0] == FileKind.Image)
                 plan.Formats.Insert(plan.Formats.IndexOf(DpiAction), ImageToolsAction);
+            plan.Formats = plan.Formats.OrderBy(f => ActionInfo.GroupOf(f)).ToList();
+            plan.Sectors = ActionInfo.Sectors(plan.Formats, kinds.Count == 1 && kinds[0] == FileKind.Pdf);
             return plan;
         }
 
@@ -262,8 +283,13 @@ namespace Fanak
 
         // Runs one request and returns the files it created. Failures are per file, except that a
         // merged PDF fails as a whole rather than silently leaving a page out.
-        public static List<string> Run(ConvertRequest request, Action<string, Exception> onFailure)
+        public static List<string> Run(ConvertRequest request, Action<string, Exception> report)
         {
+            Action<string, Exception> onFailure = (failedFile, error) =>
+            {
+                request.FailedFiles.Add(failedFile);
+                report(failedFile, error);
+            };
             var outputs = new List<string>();
             string format = request.Format.ToUpperInvariant();
             if (request.Dpi.HasValue && (request.Dpi < MinDpi || request.Dpi > MaxDpi))
@@ -313,11 +339,12 @@ namespace Fanak
                 try
                 {
                     if (request.FileStarted != null) request.FileStarted(request.Files[0], 1, 1);
-                    outputs.Add(ImagesToPdf(request.Files));
+                    outputs.Add(ImagesToPdf(request.Files, request.ImagePdf, request.Cancel));
                 }
                 catch (Exception ex)
                 {
-                    onFailure(request.Files[0], ex);
+                    if (request.Cancel.IsCancellationRequested) Log.Write("PDF 만들기 취소");
+                    else onFailure(request.Files[0], ex);
                 }
                 return outputs;
             }
@@ -340,6 +367,15 @@ namespace Fanak
                     else if (AdvancedOperations.Actions.Contains(format) || (kind == FileKind.Pdf && (format == "DOCX" || format == "TXT" || format == "MD")) ||
                         (kind == FileKind.Image && new[] { "webp", "heic", "heif" }.Contains(Ext(file)) && new[] { "PNG", "JPG", "TIFF", "GIF", "BMP", KeepFormat }.Contains(format)))
                         outputs.AddRange(AdvancedOperations.Run(file, kind == FileKind.Pdf && new[] { "DOCX", "TXT", "MD" }.Contains(format) ? "PDF" + format : format, request));
+                    else if (format == FigureAction) outputs.AddRange(FigureExport.Run(file, request.Figure, request.Cancel));
+                    else if (format == PasswordAction) outputs.Add(PdfOperations.ChangePassword(file, request.Password, request.SetPassword, request.Cancel));
+                    else if (format == SearchableAction)
+                    {
+                        int added, total;
+                        outputs.Add(SearchablePdf.Create(file, request.OcrLanguage, request.Cancel, request.PageStarted, out added, out total));
+                        request.OcrPages += added;
+                        request.OcrPagesTotal += total;
+                    }
                     else if (format == PageEditAction) outputs.Add(PdfOperations.Edit(file, request.PdfPages, request.ExtractPages, request.Cancel));
                     else if (format == PdfSignAction) outputs.Add(PdfOperations.Sign(file, request.SignatureFile, request.SignatureBitmap, request.SignaturePlacements, request.Cancel));
                     else if (format == CompressAction)
@@ -439,7 +475,7 @@ namespace Fanak
                 if (patched != null)
                 {
                     string copy = UniquePath(source, "_" + dpi.Value + "dpi", Ext(source));
-                    File.WriteAllBytes(copy, patched);
+                    ImageProcessing.WriteBytes(copy, patched);
                     VerifySavedDpi(copy, dpi.Value);
                     return copy;
                 }
@@ -465,7 +501,7 @@ namespace Fanak
         }
 
         // Reads the finished file back, so a success message means the value really is in the file.
-        private static void VerifySavedDpi(string path, int dpi)
+        internal static void VerifySavedDpi(string path, int dpi)
         {
             int width, height;
             double saved;
@@ -516,9 +552,17 @@ namespace Fanak
             {
                 double scaleX = dpi / (image.DpiX > 0 ? image.DpiX : 96);
                 double scaleY = dpi / (image.DpiY > 0 ? image.DpiY : 96);
+                CheckRenderSize(image.PixelWidth * scaleX, image.PixelHeight * scaleY);
                 image = new TransformedBitmap(image, new ScaleTransform(scaleX, scaleY));
             }
             return WithDpi(image, dpi);
+        }
+
+        internal static void CheckRenderSize(double width, double height)
+        {
+            if (width * height > MaxRenderPixels)
+                throw new ArgumentException("결과가 " + Math.Round(width).ToString("N0", CultureInfo.InvariantCulture) + " × " +
+                    Math.Round(height).ToString("N0", CultureInfo.InvariantCulture) + " 픽셀로 너무 큽니다. DPI를 낮춰 주세요.");
         }
 
         private static BitmapSource WithDpi(BitmapSource image, double dpi)
@@ -584,9 +628,30 @@ namespace Fanak
             }
             catch (Exception ex)
             {
+                if ((ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException) && new[] { "webp", "heic", "heif" }.Contains(Ext(source)))
+                    return LoadThroughHelper(source);
                 if (ex is NotSupportedException || ex is FileFormatException || ex is ArgumentException)
                     throw new NotSupportedException("이미지를 읽을 수 없습니다. 파일이 손상됐거나 Windows 코덱이 없습니다.", ex);
                 throw;
+            }
+        }
+
+        // Most PCs have no HEIC codec, but the bundled engine reads it. It writes next to its input, so it gets a copy.
+        internal static BitmapFrame LoadThroughHelper(string source)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "fanak-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string copy = Path.Combine(folder, "image." + Ext(source));
+                File.Copy(source, copy);
+                return LoadFrame(AdvancedOperations.Run(copy, "PNG", new ConvertRequest())[0]);
+            }
+            finally
+            {
+                try { Directory.Delete(folder, true); }
+                catch (IOException ex) { Log.Write("임시 폴더 삭제 실패: " + ex.Message); }
+                catch (UnauthorizedAccessException ex) { Log.Write("임시 폴더 삭제 실패: " + ex.Message); }
             }
         }
 
@@ -605,7 +670,7 @@ namespace Fanak
                 case "PNG": return new PngBitmapEncoder();
                 case "JPG": return new JpegBitmapEncoder { QualityLevel = 90 };
                 case "BMP": return new BmpBitmapEncoder();
-                case "TIFF": return new TiffBitmapEncoder();
+                case "TIFF": return new TiffBitmapEncoder { Compression = TiffCompressOption.Lzw };
                 case "GIF": return new GifBitmapEncoder();
                 default: throw new NotSupportedException(format + " 형식은 지원하지 않습니다.");
             }
@@ -707,6 +772,11 @@ namespace Fanak
                 }
                 return outputs;
             }
+            catch (OperationCanceledException)
+            {
+                // Pages already written are complete files, and the status card says finished work is kept.
+                return outputs;
+            }
             catch
             {
                 outputs.ForEach(TryDelete);
@@ -717,8 +787,11 @@ namespace Fanak
         private static BitmapSource RenderPage(PdfDocument document, uint index, int dpi)
         {
             using (PdfPage page = document.GetPage(index))
+            {
+                CheckRenderSize(page.Size.Width * dpi / 96, page.Size.Height * dpi / 96);
                 return RenderPageBitmap(page, (uint)Math.Max(1, Math.Round(page.Size.Width * dpi / 96)),
                     (uint)Math.Max(1, Math.Round(page.Size.Height * dpi / 96)), dpi);
+            }
         }
 
         internal static void ReadPdfThumbnails(string source, Action<int> countReady, Action<int, BitmapSource> pageReady, CancellationToken cancel)
@@ -752,7 +825,7 @@ namespace Fanak
             }
         }
 
-        internal static PdfSignPreview ReadPdfSignPreview(string source, int number, CancellationToken cancel)
+        internal static PdfSignPreview ReadPdfSignPreview(string source, int number, CancellationToken cancel, double longSide = 1600)
         {
             StorageFile file = Wait(StorageFile.GetFileFromPathAsync(Path.GetFullPath(source)));
             PdfDocument document = Wait(PdfDocument.LoadFromFileAsync(file));
@@ -762,7 +835,7 @@ namespace Fanak
             {
                 double width = page.Size.Width, height = page.Size.Height;
                 if (width <= 0 || height <= 0) throw new InvalidDataException("PDF 페이지 크기가 올바르지 않습니다.");
-                double scale = 1600 / Math.Max(width, height);
+                double scale = longSide / Math.Max(width, height);
                 BitmapSource image = RenderPageBitmap(page, (uint)Math.Max(1, Math.Round(width * scale)), (uint)Math.Max(1, Math.Round(height * scale)), 96);
                 image.Freeze();
                 cancel.ThrowIfCancellationRequested();
@@ -770,7 +843,7 @@ namespace Fanak
             }
         }
 
-        private static BitmapSource RenderPageBitmap(PdfPage page, uint width, uint height, int dpi)
+        internal static BitmapSource RenderPageBitmap(PdfPage page, uint width, uint height, int dpi, Windows.Foundation.Rect? area = null)
         {
             using (var memory = new InMemoryRandomAccessStream())
             {
@@ -779,6 +852,7 @@ namespace Fanak
                     DestinationWidth = width,
                     DestinationHeight = height
                 };
+                if (area.HasValue) options.SourceRect = area.Value;
                 Wait(page.RenderToStreamAsync(memory, options));
 
                 var png = new byte[(int)memory.Size];
@@ -820,9 +894,11 @@ namespace Fanak
 
         // Windows has no PDF writer for images, but a PDF holding only images is simple to write directly.
         // Objects: 1 catalog, 2 page tree, then a page, its content stream and its image for each input.
-        private static string ImagesToPdf(string[] files)
+        private static string ImagesToPdf(string[] files, ImagePdfOptions options, CancellationToken cancel)
         {
-            string[] ordered = files.OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            // The order window has already settled the order; otherwise follow what File Explorer shows.
+            string[] ordered = options != null ? files : files.OrderBy(f => f, NaturalOrder.Instance).ToArray();
+            if (options == null) options = new ImagePdfOptions();
             foreach (string file in ordered)
             {
                 if (!File.Exists(file)) throw new FileNotFoundException("파일을 찾을 수 없습니다.", file);
@@ -832,10 +908,12 @@ namespace Fanak
             string output = UniquePath(ordered[0], "", "pdf");
             int objectCount = 2 + ordered.Length * 3;
             var offsets = new long[objectCount + 1];
+            bool created = false;
             try
             {
                 using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write))
                 {
+                    created = true;
                     WriteAscii(stream, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
                     BeginObject(stream, offsets, 1);
                     WriteAscii(stream, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
@@ -845,7 +923,10 @@ namespace Fanak
                     WriteAscii(stream, "<< /Type /Pages /Count " + ordered.Length + " /Kids [" + kids + "] >>\nendobj\n");
 
                     for (int i = 0; i < ordered.Length; i++)
-                        WritePdfPage(stream, offsets, 3 + i * 3, ordered[i]);
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        WritePdfPage(stream, offsets, 3 + i * 3, ordered[i], options);
+                    }
 
                     long xref = stream.Position;
                     var table = new StringBuilder();
@@ -860,56 +941,98 @@ namespace Fanak
             }
             catch
             {
-                TryDelete(output);
+                if (created) TryDelete(output);
                 throw;
             }
         }
 
-        private static void WritePdfPage(Stream stream, long[] offsets, int pageObject, string file)
+        private static void WritePdfPage(Stream stream, long[] offsets, int pageObject, string file, ImagePdfOptions options)
         {
             const double MaxPagePoints = 14400;
             BitmapFrame frame = LoadFrame(file);
             int orientation = ReadOrientation(frame);
             BitmapSource image = ApplyOrientation(frame, orientation);
 
+            // A JPEG goes in untouched and the page turns it, so a phone photo keeps its size and quality.
             string colorSpace, filter;
-            byte[] data = TryRawJpeg(file, frame, orientation, out colorSpace);
+            byte[] data = TryRawJpeg(file, frame, out colorSpace);
+            int storedWidth = frame.PixelWidth, storedHeight = frame.PixelHeight;
+            string turn = data == null ? "" : OrientationMatrix(orientation);
             filter = "/DCTDecode";
             if (data == null)
             {
                 data = ZlibRgb(image);
                 colorSpace = "/DeviceRGB";
                 filter = "/FlateDecode";
+                storedWidth = image.PixelWidth;
+                storedHeight = image.PixelHeight;
             }
 
             double dpiX = image.DpiX > 0 ? image.DpiX : 96;
             double dpiY = image.DpiY > 0 ? image.DpiY : 96;
             double width = image.PixelWidth * 72 / dpiX;
             double height = image.PixelHeight * 72 / dpiY;
-            double fit = Math.Min(1, MaxPagePoints / Math.Max(width, height));
-            string w = (width * fit).ToString("0.###", CultureInfo.InvariantCulture);
-            string h = (height * fit).ToString("0.###", CultureInfo.InvariantCulture);
+            double pageWidth, pageHeight, left = 0, bottom = 0;
+            if (options.FitA4)
+            {
+                // The sheet turns with the picture, and a small picture is not blown up.
+                pageWidth = width > height ? 841.89 : 595.276;
+                pageHeight = width > height ? 595.276 : 841.89;
+                double margin = options.MarginMm * 72 / 25.4;
+                double scale = Math.Min(1, Math.Min((pageWidth - margin * 2) / width, (pageHeight - margin * 2) / height));
+                width *= scale;
+                height *= scale;
+                left = (pageWidth - width) / 2;
+                bottom = (pageHeight - height) / 2;
+            }
+            else
+            {
+                double fit = Math.Min(1, MaxPagePoints / Math.Max(width, height));
+                pageWidth = width *= fit;
+                pageHeight = height *= fit;
+            }
 
             BeginObject(stream, offsets, pageObject);
-            WriteAscii(stream, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + w + " " + h + "] /Resources << /XObject << /Im0 "
+            WriteAscii(stream, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + Number(pageWidth) + " " + Number(pageHeight) + "] /Resources << /XObject << /Im0 "
                 + (pageObject + 2) + " 0 R >> >> /Contents " + (pageObject + 1) + " 0 R >>\nendobj\n");
 
-            string content = "q " + w + " 0 0 " + h + " 0 0 cm /Im0 Do Q\n";
+            string content = "q " + Number(width) + " 0 0 " + Number(height) + " " + Number(left) + " " + Number(bottom) + " cm " + turn + "/Im0 Do Q\n";
             BeginObject(stream, offsets, pageObject + 1);
             WriteAscii(stream, "<< /Length " + content.Length + " >>\nstream\n" + content + "endstream\nendobj\n");
 
             BeginObject(stream, offsets, pageObject + 2);
-            WriteAscii(stream, "<< /Type /XObject /Subtype /Image /Width " + image.PixelWidth + " /Height " + image.PixelHeight
+            WriteAscii(stream, "<< /Type /XObject /Subtype /Image /Width " + storedWidth + " /Height " + storedHeight
                 + " /ColorSpace " + colorSpace + " /BitsPerComponent 8 /Filter " + filter + " /Length " + data.Length + " >>\nstream\n");
             stream.Write(data, 0, data.Length);
             WriteAscii(stream, "\nendstream\nendobj\n");
         }
 
+        private static string Number(double value)
+        {
+            return value.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+
+        // Maps the unit square an image is drawn in onto itself, turned the way the EXIF orientation asks.
+        private static string OrientationMatrix(int orientation)
+        {
+            switch (orientation)
+            {
+                case 2: return "-1 0 0 1 1 0 cm ";
+                case 3: return "-1 0 0 -1 1 1 cm ";
+                case 4: return "1 0 0 -1 0 1 cm ";
+                case 5: return "0 -1 -1 0 1 1 cm ";
+                case 6: return "0 -1 1 0 0 1 cm ";
+                case 7: return "0 1 1 0 0 0 cm ";
+                case 8: return "0 1 -1 0 1 0 cm ";
+                default: return "";
+            }
+        }
+
         // A JPEG can be embedded as is, so a photo is not compressed a second time.
-        private static byte[] TryRawJpeg(string file, BitmapFrame frame, int orientation, out string colorSpace)
+        private static byte[] TryRawJpeg(string file, BitmapFrame frame, out string colorSpace)
         {
             colorSpace = null;
-            if (NormalizeFormat(Ext(file)) != "JPG" || orientation != 1) return null;
+            if (NormalizeFormat(Ext(file)) != "JPG") return null;
             if (frame.Format == PixelFormats.Gray8) colorSpace = "/DeviceGray";
             else if (frame.Format == PixelFormats.Bgr24 || frame.Format == PixelFormats.Bgr32) colorSpace = "/DeviceRGB";
             else return null;
@@ -1089,6 +1212,11 @@ namespace Fanak
     // and the folder is meant to be copied to other people.
     internal static class Log
     {
+        public static void Clear()
+        {
+            lock (Gate) File.Delete(FilePath);
+        }
+
         private const long MaxLogBytes = 1024 * 1024;
         private static readonly object Gate = new object();
 

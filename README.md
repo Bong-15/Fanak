@@ -6,7 +6,7 @@
 
 **[macOS 버전 내려받기](https://github.com/Bong-15/Fanak/releases/tag/261222-macos-ver1.6.4)** Apple Silicon(M 시리즈)용 DMG 설치 파일을 제공합니다. 설치 방법과 기능은 [macOS 사용설명서](macos/README.md)를 참고하세요.
 
-현재 버전은 **Windows 및 macOS 1.6.4**입니다. PDF의 내부 그래픽 객체에 있는 본문과 겹쳐진 워터마크 계층을 분리하고, 다단 읽기 순서를 복원합니다. 가로 괘선 표를 인식하며 셀 배치가 불확실한 복잡한 표는 원본 이미지로 보존합니다. Windows 1.6.3에서 추가된 동기화 폴더 로컬 설치 전환과 기존 자동 업데이트를 지원합니다.
+현재 버전은 **Windows 1.7.0, macOS 1.6.4**입니다. Windows 1.7에서 논문 그림 내보내기, PDF 암호 해제·설정, 스캔 PDF의 글자 인식(검색 가능한 PDF), 이미지→PDF 순서·용지 지정, 파일 선택 작업 창, 실패 항목 다시 시도를 추가했습니다. PDF의 내부 그래픽 객체에 있는 본문과 겹쳐진 워터마크 계층을 분리하고, 다단 읽기 순서를 복원합니다. 가로 괘선 표를 인식하며 셀 배치가 불확실한 복잡한 표는 원본 이미지로 보존합니다. Windows 1.6.3에서 추가된 동기화 폴더 로컬 설치 전환과 기존 자동 업데이트를 지원합니다.
 
 설정에서 자동 업데이트 확인 여부를 변경하거나 메뉴에서 직접 확인할 수 있습니다. 업데이트를 승인하면 공식 GitHub 배포 파일의 크기, SHA-256 및 앱 버전을 검증하고 기존 설정과 서명을 유지하며 교체합니다. 처음에는 1.6.1 배포본을 직접 설치해야 합니다. Windows에서는 폴더 전체를 풀어 쓰기 가능한 위치에, macOS에서는 Fanak.app을 응용 프로그램 폴더에 설치하세요.
 
@@ -21,8 +21,13 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 ## 코드 구성
 
-- `src/MouseWatcher.cs`: 전역 마우스 훅으로 호출 키를 누른 드래그를 감지합니다.
+- `src/MouseWatcher.cs`: 전역 마우스 훅으로 호출 키를 누른 드래그를 감지합니다. 창이 바빠도 포인터가 끊기지 않게 전용 스레드에서 돕니다.
 - `src/RadialWindow.cs`: 원형 메뉴이자 드롭 대상입니다.
+- `src/Actions.cs`: 메뉴 항목의 이름·설명·묶음과 원형 메뉴에 올릴 항목, 탐색기와 같은 파일 이름 정렬입니다.
+- `src/ActionWindow.cs`: 모든 작업을 단추로 보여 주는 창입니다. 트레이의 "파일 선택하여 변환…"과 원형 메뉴의 "더 보기…"가 엽니다.
+- `src/FigureExport.cs`, `src/FigureWindow.cs`: 인쇄 폭과 DPI에 맞춘 논문 그림 저장입니다. 픽셀을 늘리지 않고 실제 DPI를 기록합니다.
+- `src/ImagePdfWindow.cs`, `src/PdfPasswordWindow.cs`: 이미지→PDF의 순서·용지 창과 PDF 암호 창입니다.
+- `src/SearchablePdf.cs`, `src/SearchablePdfWindow.cs`: 스캔한 쪽을 Windows OCR로 읽어 보이지 않는 글자층을 넣습니다. 쪽의 그림은 다시 압축하지 않습니다.
 - `src/EditWindows.cs`: 자르기 창, DPI 창, 창 공통 도구입니다.
 - `src/StatusWindow.cs`: 화면 구석의 진행·완료·실패 카드입니다.
 - `src/SettingsWindow.cs`: 설정 창(일반, 사용법, 정보 탭)입니다.
@@ -105,6 +110,16 @@ Fanak.exe --convert IMGCOMPRESS --quality 85 --output-format JPG input.png
 Fanak.exe --convert IMGCOMPRESS --target-kb 200 --output-format PNG input.png
 Fanak.exe --convert OCR --ocr-language ko input.png
 Fanak.exe --convert IMGMERGE --layout Grid --columns 2 --gap 10 --image-dpi 300 --labels --transparent --output-format PNG a.png b.png c.png
+```
+
+논문 그림, A4 PDF, PDF 암호, 검색 가능한 PDF는 아래처럼 실행합니다. 암호는 프로세스 목록에 남지 않도록 표준 입력(UTF-8)으로 받습니다.
+
+```bash
+Fanak.exe --convert FIGURE --figure-width 174 --dpi 300 --output-format TIFF --gray --no-trim figure.pdf
+Fanak.exe --convert PDF --a4 15 a.png b.png
+echo mypassword| Fanak.exe --convert PDFPASSWORD --password-stdin input.pdf
+echo mypassword| Fanak.exe --convert PDFPASSWORD --set-password --password-stdin input.pdf
+Fanak.exe --convert PDFOCR --ocr-language ko scan.pdf
 ```
 
 ## 알려진 제한

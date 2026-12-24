@@ -8,7 +8,7 @@ namespace Fanak
     {
         public PdfWordWindow(string[] files, Action<ConvertRequest> submit)
         {
-            Title = "Fanak · PDF → Word";
+            Title = "PDF → Word";
             Width = 440; SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Ui.Prepare(this);

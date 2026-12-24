@@ -18,9 +18,10 @@ namespace Fanak
         private const string KeepDpiLabel = "원본 유지";
         private const string KeepFormatLabel = "원본 형식";
 
+        public static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         public static readonly Brush ErrorBrush = Brushes.Firebrick;
 
-        public static void Prepare(Window window)
+        public static void Prepare(Window window, bool activate = true)
         {
             window.FontFamily = new FontFamily("Segoe UI, Malgun Gothic");
             window.FontSize = 13;
@@ -29,6 +30,11 @@ namespace Fanak
             window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             window.UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
+            if (!activate)
+            {
+                window.ShowActivated = false;
+                return;
+            }
             // The drop came from another app, so Windows may otherwise open this behind Explorer.
             window.Topmost = true;
             window.ContentRendered += (s, e) =>
@@ -58,6 +64,26 @@ namespace Fanak
         public static Border Card(UIElement content)
         {
             return new Border { Style = Find("Card"), Child = content };
+        }
+
+        // A button that says what it does in a second line.
+        public static Button Tile(string title, string description, Action action, string icon = null)
+        {
+            var words = new StackPanel();
+            words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold });
+            words.Children.Add(new TextBlock { Text = description, FontSize = 12, Foreground = (Brush)Application.Current.FindResource("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            UIElement content = words;
+            if (icon != null)
+            {
+                var row = new DockPanel();
+                row.Children.Add(new TextBlock { Text = icon, FontFamily = IconFont, FontSize = 19, Foreground = (Brush)Application.Current.FindResource("Accent"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 12, 0) });
+                row.Children.Add(words);
+                content = row;
+            }
+            var button = new Button { Content = content, Style = Find("TileButton") };
+            System.Windows.Automation.AutomationProperties.SetName(button, title + ", " + description);
+            button.Click += (s, e) => action();
+            return button;
         }
 
         public static Brush Checkerboard()

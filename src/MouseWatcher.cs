@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Windows.Threading;
 
 namespace Fanak
@@ -34,6 +35,9 @@ namespace Fanak
         public static extern short GetAsyncKeyState(int key);
 
         [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int index);
+
+        [DllImport("user32.dll")]
         public static extern IntPtr WindowFromPoint(POINT point);
 
         [DllImport("user32.dll")]
@@ -62,6 +66,8 @@ namespace Fanak
     }
 
     // Watches for a left-button drag that starts in File Explorer or on the desktop while the hotkey is held.
+    // It has a thread of its own: Windows sends every mouse move through the hook, so a busy window would make the
+    // pointer stutter everywhere. The events are raised on that thread.
     internal sealed class MouseWatcher : IDisposable
     {
         private const int WH_MOUSE_LL = 14;
@@ -71,9 +77,13 @@ namespace Fanak
         private const uint GA_ROOT = 2;
         private const int DragThreshold = 10;
         private const int KeyPollMilliseconds = 25;
+        private const int SM_SWAPBUTTON = 23;
+        private const int VK_LBUTTON = 1;
+        private const int VK_RBUTTON = 2;
 
-        private readonly DispatcherTimer _keyTimer;
-        private readonly Native.LowLevelMouseProc _proc;
+        private DispatcherTimer _keyTimer;
+        private Dispatcher _dispatcher;
+        private Native.LowLevelMouseProc _proc;
         private IntPtr _hook;
         private bool _down;
         private bool _eligible;
@@ -88,12 +98,43 @@ namespace Fanak
 
         public MouseWatcher()
         {
-            // No mouse events arrive while the mouse rests, and the key may be tapped right then.
-            _keyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(KeyPollMilliseconds) };
-            _keyTimer.Tick += (s, e) => CheckHotkey();
-            _proc = OnMouse;
-            _hook = Native.SetWindowsHookEx(WH_MOUSE_LL, _proc, Native.GetModuleHandle(null), 0);
-            if (_hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+            int error = 0;
+            using (var ready = new ManualResetEventSlim())
+            {
+                var thread = new Thread(() =>
+                {
+                    _dispatcher = Dispatcher.CurrentDispatcher;
+                    // No mouse events arrive while the mouse rests, and the key may be tapped right then.
+                    _keyTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher) { Interval = TimeSpan.FromMilliseconds(KeyPollMilliseconds) };
+                    _keyTimer.Tick += (s, e) => Poll();
+                    _proc = OnMouse;
+                    _hook = Native.SetWindowsHookEx(WH_MOUSE_LL, _proc, Native.GetModuleHandle(null), 0);
+                    if (_hook == IntPtr.Zero) error = Marshal.GetLastWin32Error();
+                    ready.Set();
+                    if (_hook != IntPtr.Zero) Dispatcher.Run();
+                }) { IsBackground = true, Name = "Fanak mouse hook", Priority = ThreadPriority.AboveNormal };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                ready.Wait();
+            }
+            if (_hook == IntPtr.Zero) throw new Win32Exception(error);
+        }
+
+        private void Poll()
+        {
+            // Windows can skip the hook when the PC is busy; without this a missed release would leave the menu on screen.
+            int button = Native.GetSystemMetrics(SM_SWAPBUTTON) != 0 ? VK_RBUTTON : VK_LBUTTON;
+            if ((Native.GetAsyncKeyState(button) & 0x8000) == 0) Release();
+            else CheckHotkey();
+        }
+
+        private void Release()
+        {
+            if (!_down) return;
+            _down = false;
+            _keyTimer.Stop();
+            var handler = ButtonReleased;
+            if (handler != null) handler();
         }
 
         private IntPtr OnMouse(int nCode, IntPtr wParam, IntPtr lParam)
@@ -117,13 +158,7 @@ namespace Fanak
                         CheckHotkey();
                     }
                 }
-                else if (message == WM_LBUTTONUP && _down)
-                {
-                    _down = false;
-                    _keyTimer.Stop();
-                    var handler = ButtonReleased;
-                    if (handler != null) handler();
-                }
+                else if (message == WM_LBUTTONUP) Release();
             }
             return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
         }
@@ -132,7 +167,6 @@ namespace Fanak
         {
             if (_fired || !IsHotkeyDown()) return;
             _fired = true;
-            _keyTimer.Stop();
             var handler = HotkeyDragStarted;
             if (handler != null) handler();
         }
@@ -160,10 +194,14 @@ namespace Fanak
 
         public void Dispose()
         {
-            _keyTimer.Stop();
-            if (_hook == IntPtr.Zero) return;
-            Native.UnhookWindowsHookEx(_hook);
-            _hook = IntPtr.Zero;
+            if (_dispatcher.HasShutdownStarted) return;
+            _dispatcher.Invoke(new Action(() =>
+            {
+                _keyTimer.Stop();
+                Native.UnhookWindowsHookEx(_hook);
+                _hook = IntPtr.Zero;
+            }));
+            _dispatcher.InvokeShutdown();
         }
     }
 }

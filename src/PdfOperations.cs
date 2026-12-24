@@ -20,6 +20,9 @@ namespace Fanak
 
     internal static class PdfOperations
     {
+        // QPDF repaired something small in the source, but the result is complete.
+        private const int SucceededWithWarnings = 3;
+
         internal static string Merge(string[] files, CancellationToken cancel)
         {
             if (files.Length < 2) throw new ArgumentException("PDF 파일을 두 개 이상 선택해 주세요.");
@@ -45,6 +48,32 @@ namespace Fanak
                 if (positions.Length > 0) arguments.Add("--rotate=+" + angle + ":" + string.Join(",", positions));
             }
             return Run(source, arguments, extract ? "_추출" : "_편집", "PDF 페이지 편집", cancel);
+        }
+
+        internal static bool IsEncrypted(string file)
+        {
+            string engine = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qpdf", "qpdf.exe");
+            if (!File.Exists(engine)) return false;
+            using (var process = Process.Start(new ProcessStartInfo(engine, "--is-encrypted \"" + file + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                process.WaitForExit();
+                return process.ExitCode == 0;
+            }
+        }
+
+        // Removes the password when set is false, and otherwise saves a copy that asks for it (AES-256).
+        internal static string ChangePassword(string file, string password, bool set, CancellationToken cancel)
+        {
+            string source = ValidatePdf(file);
+            if (string.IsNullOrEmpty(password)) throw new ArgumentException("암호를 입력해 주세요.");
+            if (password != null && password.IndexOfAny(new[] { '\r', '\n' }) >= 0) throw new ArgumentException("암호에 줄바꿈을 넣을 수 없습니다.");
+            bool encrypted = IsEncrypted(source);
+            if (!set && !encrypted) throw new InvalidOperationException("암호가 걸려 있지 않은 PDF입니다.");
+            if (set && encrypted) throw new InvalidOperationException("이미 암호가 걸린 PDF입니다. 먼저 암호를 해제해 주세요.");
+            string[] arguments = set
+                ? new[] { source, "--encrypt", "--user-password=" + password, "--owner-password=" + password, "--bits=256", "--" }
+                : new[] { source, "--password=" + password, "--decrypt" };
+            return Run(source, arguments, set ? "_암호설정" : "_암호해제", set ? "PDF 암호 설정" : "PDF 암호 해제", cancel);
         }
 
         internal static string Compress(string file, PdfCompression mode, CancellationToken cancel)
@@ -74,15 +103,31 @@ namespace Fanak
             string update = Path.GetTempFileName();
             try
             {
-                Execute(new[] { "--json=2", "--json-key=pages", "--json-key=qpdf", "--json-stream-data=none", source, metadata }, "PDF 정보 읽기", cancel);
+                ReadStructure(source, metadata, cancel);
                 PdfSignature.CreateUpdate(metadata, update, image, placements, cancel);
-                return Run(source, new[] { source, "--update-from-json=" + update, "--min-version=1.4" }, "_서명", "PDF 서명 삽입", cancel);
+                return ApplyUpdate(source, update, "_서명", "PDF 서명 삽입", cancel);
             }
             finally
             {
                 Converter.TryDelete(metadata);
                 Converter.TryDelete(update);
             }
+        }
+
+        internal static void ReadStructure(string file, string metadata, CancellationToken cancel)
+        {
+            Execute(new[] { "--json=2", "--json-key=pages", "--json-key=qpdf", "--json-stream-data=none", ValidatePdf(file), metadata }, "PDF 정보 읽기", cancel);
+        }
+
+        internal static string ApplyUpdate(string file, string update, string suffix, string title, CancellationToken cancel)
+        {
+            string source = ValidatePdf(file);
+            return Run(source, new[] { source, "--update-from-json=" + update, "--min-version=1.4" }, suffix, title, cancel);
+        }
+
+        internal static void WriteDecrypted(string file, string output, CancellationToken cancel)
+        {
+            Execute(new[] { ValidatePdf(file), "--decrypt", output }, "PDF 읽기", cancel);
         }
 
         private static string ValidatePdf(string file)
@@ -119,29 +164,38 @@ namespace Fanak
         {
             string engine = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qpdf", "qpdf.exe");
             if (!File.Exists(engine)) throw new FileNotFoundException("PDF 엔진(qpdf)이 없습니다. Fanak 배포 폴더를 다시 확인해 주세요.");
-            string arguments = Path.GetTempFileName();
-            try
+            cancel.ThrowIfCancellationRequested();
+            // Arguments go through standard input: no length or quoting limits, and a password never reaches the disk.
+            byte[] arguments = new UTF8Encoding(false).GetBytes(string.Join("\n", options) + "\n");
+            var startInfo = new ProcessStartInfo(engine, "@-")
             {
-                File.WriteAllLines(arguments, options, new UTF8Encoding(false));
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardError = true,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            using (var process = Process.Start(startInfo))
+            using (cancel.Register(() => Stop(process)))
+            {
+                var errors = process.StandardError.ReadToEndAsync();
+                try
+                {
+                    process.StandardInput.BaseStream.Write(arguments, 0, arguments.Length);
+                    process.StandardInput.Close();
+                }
+                catch (IOException) { } // It stopped before reading everything; its exit code says why.
+                process.WaitForExit();
+                string details = errors.GetAwaiter().GetResult().Trim();
                 cancel.ThrowIfCancellationRequested();
-                var startInfo = new ProcessStartInfo(engine, "\"@" + arguments + "\"")
+                if (process.ExitCode == SucceededWithWarnings) Log.Write(title + " 경고: " + details);
+                else if (process.ExitCode != 0)
                 {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardError = true,
-                    StandardErrorEncoding = Encoding.UTF8
-                };
-                using (var process = Process.Start(startInfo))
-                using (cancel.Register(() => Stop(process)))
-                {
-                    var errors = process.StandardError.ReadToEndAsync();
-                    process.WaitForExit();
-                    string details = errors.GetAwaiter().GetResult().Trim();
-                    cancel.ThrowIfCancellationRequested();
-                    if (process.ExitCode != 0) throw new InvalidDataException(title + "에 실패했습니다. " + details);
+                    if (details.IndexOf("invalid password", StringComparison.OrdinalIgnoreCase) >= 0)
+                        throw new InvalidDataException(title.StartsWith("PDF 암호", StringComparison.Ordinal) ? "암호가 맞지 않습니다." : "암호가 걸린 PDF입니다. 메뉴의 \"암호\"에서 먼저 해제해 주세요.");
+                    throw new InvalidDataException(title + "에 실패했습니다. " + details);
                 }
             }
-            finally { Converter.TryDelete(arguments); }
         }
 
         private static void Stop(Process process)

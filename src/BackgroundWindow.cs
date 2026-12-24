@@ -20,9 +20,11 @@ namespace Fanak
 
         public BackgroundWindow(string source, Action<ConvertRequest> submit)
         {
-            Title = "Fanak · AI 배경 제거";
+            Title = "AI 배경 제거";
             Width = 640; Height = 560; MinWidth = 400; MinHeight = 320;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Ui.Prepare(this);
+            _save.Style = Ui.Find("PrimaryButton");
+            _trim.VerticalAlignment = VerticalAlignment.Center;
             var root = new DockPanel { Margin = new Thickness(12) };
             var controls = new StackPanel { Orientation = Orientation.Horizontal };
             controls.Children.Add(_trim); controls.Children.Add(_save);
@@ -32,7 +34,8 @@ namespace Fanak
             Content = root;
             _trim.Checked += (s, e) => Refresh(); _trim.Unchecked += (s, e) => Refresh();
             _save.Click += (s, e) => { submit(new ConvertRequest { Files = new[] { source }, Format = "BACKGROUND", BackgroundBitmap = _preview.Source as BitmapSource }); Close(); };
-            Closed += (s, e) => _cancel.Cancel();
+            // Stopping the engine waits for taskkill, which must not freeze the closing window.
+            Closed += (s, e) => Task.Run(() => _cancel.Cancel());
             Loaded += async (s, e) =>
             {
                 string temp = Path.Combine(Path.GetTempPath(), "fanak-" + Guid.NewGuid().ToString("N") + ".png");
@@ -45,7 +48,7 @@ namespace Fanak
                     _image = image; Refresh(); _save.IsEnabled = true;
                 }
                 catch (Exception ex) { if (!_cancel.IsCancellationRequested) _status.Text = ex.Message; }
-                finally { if (File.Exists(temp)) File.Delete(temp); }
+                finally { Converter.TryDelete(temp); }
             };
         }
 

@@ -22,6 +22,7 @@ namespace Fanak
 
         public ReorderListBox()
         {
+            SetResourceReference(StyleProperty, typeof(ListBox));
             AllowDrop = true;
             PreviewMouseLeftButtonDown += RememberDrag;
             PreviewMouseLeftButtonUp += (s, e) => _pressedItem = null;

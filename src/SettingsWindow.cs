@@ -18,7 +18,7 @@ namespace Fanak
         public const int GuideTab = 1;
         public const int SignatureTab = 2;
         private const int MaxHotkeyKeys = 3;
-        private const string Version = "261222 ver 1.6.4";
+        private static readonly string Version = System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location).ProductVersion;
 
         private readonly AppSettings _settings;
         private readonly Action _changed;
@@ -41,9 +41,9 @@ namespace Fanak
             _checkUpdate = checkUpdate;
 
             Title = "Fanak 변환기 설정";
-            Width = 500;
-            SizeToContent = SizeToContent.Height;
-            MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height - 40);
+            Width = 540;
+            // Fixed, so the window does not jump in size from tab to tab.
+            Height = Math.Min(660, Math.Max(400, SystemParameters.WorkArea.Height - 40));
             ResizeMode = ResizeMode.NoResize;
             Ui.Prepare(this);
 
@@ -57,10 +57,10 @@ namespace Fanak
             _startHint = Ui.Hint("켜 두면 Windows에 로그인할 때 자동으로 실행됩니다.");
 
             _tabs = new TabControl();
-            _tabs.Items.Add(new TabItem { Header = "일반", Content = BuildGeneral() });
-            _tabs.Items.Add(new TabItem { Header = "사용법", Content = new ScrollViewer { Content = BuildGuide(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } });
-            _tabs.Items.Add(new TabItem { Header = "서명", Content = new SignatureLibraryPanel(SignatureLibrary.Default) });
-            _tabs.Items.Add(new TabItem { Header = "정보", Content = BuildAbout(openLog, quit) });
+            _tabs.Items.Add(new TabItem { Header = "일반", Content = Scrolling(BuildGeneral()) });
+            _tabs.Items.Add(new TabItem { Header = "사용법", Content = Scrolling(BuildGuide()) });
+            _tabs.Items.Add(new TabItem { Header = "서명", Content = Scrolling(new SignatureLibraryPanel(SignatureLibrary.Default)) });
+            _tabs.Items.Add(new TabItem { Header = "정보", Content = Scrolling(BuildAbout(openLog, quit)) });
             _tabs.SelectedIndex = tab;
 
             var close = new Button { Content = "닫기", Style = Ui.Find("PrimaryButton"), IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
@@ -84,6 +84,12 @@ namespace Fanak
         public void ShowTab(int tab)
         {
             _tabs.SelectedIndex = tab;
+        }
+
+        private static ScrollViewer Scrolling(UIElement content)
+        {
+            // Without its own weight the page inherits the bold of the selected tab header.
+            return new ScrollViewer { Content = content, FontWeight = FontWeights.Normal, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         }
 
         // ---- General ----
@@ -273,33 +279,53 @@ namespace Fanak
             keyStep.Children.Add(new TextBlock { Text = " 키를 누르면 메뉴가 열립니다." });
             steps.Children.Add(Step("2", keyStep));
             steps.Children.Add(Step("3", "원하는 항목 위에 놓습니다. 가운데에 놓으면 취소됩니다."));
+            steps.Children.Add(Step("·", "끌기가 불편하면 트레이 아이콘을 오른쪽 단추로 눌러 \"파일 선택하여 변환…\"을 쓰세요."));
             page.Children.Add(Ui.Card(steps));
 
-            var features = new Grid();
+            page.Children.Add(Features("이미지", new[,]
+            {
+                { "형식 변환", "PNG, JPG, TIFF, BMP, GIF, WebP, HEIC로 저장합니다. 50% 축소도 있습니다." },
+                { "논문 그림", "인쇄 폭(mm)과 DPI를 정해 TIFF·PNG로 저장합니다. 픽셀이 모자라면 실제 DPI를 알려 줍니다. PDF 그림도 됩니다." },
+                { "PDF 만들기", "여러 장은 순서와 용지(원본 크기, A4)를 정해 한 파일로 합칩니다." },
+                { "자르기 · DPI", "영역을 지정해 자르거나 해상도 값을 바꿉니다." },
+                { "이미지 도구", "크기 조절, 용량 압축, 글자 인식(OCR), 여러 장 병합." },
+                { "AI 배경 제거", "인물·사물만 남겨 투명 PNG로 저장합니다." },
+                { "서명 추출", "흰 종이 배경을 지워 투명 PNG로 저장합니다." }
+            }));
+            page.Children.Add(Features("PDF", new[,]
+            {
+                { "병합", "두 개 이상을 순서대로 한 파일로 합칩니다." },
+                { "페이지 편집", "순서 변경, 회전, 삭제, 선택 추출. 1-5, 8처럼 쪽 범위로 고를 수 있습니다." },
+                { "서명 삽입", "서명 이미지를 원하는 위치와 크기로 넣습니다. 자주 쓰는 서명은 서명 탭에 보관하세요." },
+                { "압축", "무손실, 균형, 최소 용량 중에서 고릅니다." },
+                { "글자 인식", "스캔한 쪽에 보이지 않는 글자를 넣어 검색·복사할 수 있게 합니다." },
+                { "암호", "아는 암호를 풀거나 새 암호를 겁니다." },
+                { "내보내기", "이미지, Word, 텍스트, Markdown, 쪽별 PDF. 스캔본은 글자 인식을 시도하며 복잡한 배치는 달라질 수 있습니다." }
+            }));
+            page.Children.Add(Features("문서", new[,]
+            {
+                { "Markdown", "Word, PowerPoint, Excel, 한글, 텍스트 파일을 변환합니다. 그림은 옆 폴더에 담습니다." },
+                { "PDF", "Word, PowerPoint, Excel, 한글이 설치된 PC에서 쓸 수 있습니다. 한글 파일은 열린 한글 창을 모두 닫고 변환하세요." },
+                { "한글 ↔ Word", "한컴오피스가 필요하며 쪽 배치는 달라질 수 있습니다." },
+                { "표 → Excel", ".csv와 .tsv를 XLSX로 저장합니다." }
+            }));
+            page.Children.Add(Features("영상·소리", new[,]
+            {
+                { "형식 변환", "MP4, MOV, WebM, GIF, MP3, WAV, 첫 프레임 PNG." },
+                { "영상 줄이기", "720p·1080p 축소, 용량 압축, 소리 제거." }
+            }));
+
+            TextBlock note = Ui.Hint("결과는 원본과 같은 폴더에 저장됩니다. 원본은 바뀌지 않고, 같은 이름이 있으면 번호를 붙입니다.");
+            note.Margin = new Thickness(2, 0, 2, 8);
+            page.Children.Add(note);
+            return page;
+        }
+
+        private static UIElement Features(string title, string[,] rows)
+        {
+            var features = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             features.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
             features.ColumnDefinitions.Add(new ColumnDefinition());
-            string[,] rows =
-            {
-                { "이미지 변환", "PNG, JPG, TIFF, BMP, GIF, WebP, HEIC. 50% 축소로 픽셀 가로·세로를 절반으로 줄입니다." },
-                { "AI 배경 제거", "인물 또는 사물의 배경을 분리하고 미리 보기에서 확인하여 투명 PNG로 저장합니다. 여백 자동 자르기를 선택할 수 있습니다." },
-                { "동영상·오디오", "MP4, MOV, WebM, MP3, WAV, GIF, 첫 프레임 PNG, 720p/1080p, 영상 압축, 음성 제거를 지원합니다." },
-                { "이미지 도구", "크기 조절, JPEG·PNG 압축, OCR, 가로·세로·격자 병합을 선택합니다. 이미지 여러 장도 처리할 수 있습니다." },
-                { "PDF 만들기", "이미지를 PDF로 저장합니다. 여러 장은 이름순으로 한 파일에 합칩니다." },
-                { "PDF 병합", "PDF 파일 두 개 이상을 선택한 뒤 드래그하거나 위·아래 버튼으로 순서를 지정하여 한 파일로 합칩니다." },
-                { "PDF 페이지 편집", "PDF 한 개의 페이지를 드래그해 순서를 변경하고, 회전·삭제·선택 페이지 추출을 할 수 있습니다." },
-                { "PDF 압축", "무손실, 균형, 최소 용량 중 선택하여 PDF 용량을 줄입니다." },
-                { "PDF 서명 삽입", "PDF 페이지에서 서명 이미지를 원하는 위치로 이동하고 크기를 조절하여 저장합니다." },
-                { "서명 보관함", "자주 사용하는 서명 이미지를 이름으로 등록하거나 PDF 서명 삽입에서 바로 선택합니다." },
-                { "PDF → 이미지", "페이지마다 이미지 파일 하나로 저장합니다." },
-                { "PDF 내보내기", "편집 가능한 Word 문서, TXT 또는 페이지별 PDF로 저장합니다. 스캔은 OCR을 시도하며 복잡한 원본 배치는 달라질 수 있습니다." },
-                { "자르기", "창에서 영역을 지정해 저장합니다. 이미지 한 장일 때 쓸 수 있습니다." },
-                { "서명 추출", "흰 종이 배경을 제거하고 투명 여백을 자동으로 잘라 투명 PNG로 저장합니다." },
-                { "DPI", "값을 바꿔 저장한 뒤, 저장된 파일을 다시 읽어 확인합니다." },
-                { "MD 변환", "Word, PowerPoint, Excel, 한글(.hwp, .hwpx 등), PDF, 텍스트(.txt, .csv, .html, .rtf 등)를 Markdown으로 저장합니다. 그림은 옆 폴더에 담습니다. 스캔한 PDF는 글자 인식으로 읽습니다." },
-                { "문서 → PDF", "Word, PowerPoint, Excel, 한글, 텍스트(.txt, .html, .rtf) 파일을 PDF로 저장합니다. 해당 프로그램이 설치된 PC에서만 쓸 수 있으며, 한글 파일은 열린 한글 창을 닫은 뒤 변환합니다." },
-                { "한글 ↔ 워드", "한글 문서는 DOCX로, Word 문서는 HWP로 저장합니다. 한컴오피스가 필요하며, 쪽 배치는 달라질 수 있습니다." },
-                { "표 → Excel", ".csv와 .tsv를 XLSX로 저장합니다." }
-            };
             for (int i = 0; i < rows.GetLength(0); i++)
             {
                 features.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -312,17 +338,10 @@ namespace Fanak
                 features.Children.Add(name);
                 features.Children.Add(text);
             }
-            var featureBox = new StackPanel();
-            TextBlock heading = Ui.Heading("할 수 있는 일");
-            heading.Margin = new Thickness(0, 0, 0, 10);
-            featureBox.Children.Add(heading);
-            featureBox.Children.Add(features);
-            page.Children.Add(Ui.Card(featureBox));
-
-            TextBlock note = Ui.Hint("결과는 원본과 같은 폴더에 저장됩니다. 원본은 바뀌지 않고, 같은 이름이 있으면 번호를 붙입니다.");
-            note.Margin = new Thickness(2, 0, 2, 8);
-            page.Children.Add(note);
-            return page;
+            var box = new StackPanel();
+            box.Children.Add(Ui.Heading(title));
+            box.Children.Add(features);
+            return Ui.Card(box);
         }
 
         private static UIElement Step(string number, string text)
@@ -365,7 +384,7 @@ namespace Fanak
 
             var actions = new StackPanel();
             actions.Children.Add(Ui.Heading("문제가 생겼을 때"));
-            TextBlock hint = Ui.Hint("변환 기록에서 실패 원인을 볼 수 있습니다.");
+            TextBlock hint = Ui.Hint("변환 기록에서 실패 원인을 볼 수 있습니다. 기록에는 파일 경로가 들어 있으니 다른 사람에게 보내기 전에 확인하세요.");
             hint.Margin = new Thickness(0, 6, 0, 10);
             actions.Children.Add(hint);
             var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -373,7 +392,15 @@ namespace Fanak
             log.Click += (s, e) => openLog();
             var exit = new Button { Content = "프로그램 종료", Margin = new Thickness(8, 0, 0, 0) };
             exit.Click += (s, e) => quit();
+            var clear = new Button { Content = "기록 지우기", Margin = new Thickness(8, 0, 0, 0) };
+            clear.Click += (s, e) =>
+            {
+                try { Log.Clear(); hint.Text = "변환 기록을 지웠습니다."; }
+                catch (IOException ex) { hint.Text = "기록을 지우지 못했습니다: " + ex.Message; }
+                catch (UnauthorizedAccessException ex) { hint.Text = "기록을 지우지 못했습니다: " + ex.Message; }
+            };
             row.Children.Add(log);
+            row.Children.Add(clear);
             row.Children.Add(exit);
             actions.Children.Add(row);
             page.Children.Add(Ui.Card(actions));

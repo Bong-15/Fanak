@@ -20,22 +20,26 @@ namespace Fanak
         private string _work;
         private bool _downloading, _installing;
 
-        public UpdateWindow(UpdateRelease release, Func<string, Version, bool> install)
+        public UpdateWindow(UpdateRelease release, Func<string, Version, bool> install, Action skip, bool quiet)
         {
             _release = release; _install = install;
             string current = AppDomain.CurrentDomain.BaseDirectory;
             _targetFolder = UpdateService.SelectInstallDirectory(current, release.Version);
             bool relocate = !UpdatePackage.SameDirectory(current, _targetFolder);
-            Title = "Fanak 업데이트"; Width = 460; Height = 385; ResizeMode = ResizeMode.NoResize;
-            if (relocate) Height = 425;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Title = "Fanak 업데이트"; Width = 480; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+            // Found in the background: it may appear, but not take the keyboard from whatever is being typed.
+            Ui.Prepare(this, !quiet);
             var page = new StackPanel { Margin = new Thickness(20) };
             page.Children.Add(Ui.Heading("Fanak " + release.Version + " 업데이트"));
             page.Children.Add(Ui.Hint("현재 " + UpdateService.Current + " · 다운로드 " + (release.Size / 1048576.0).ToString("0") + " MB"));
             page.Children.Add(new TextBox { Text = release.Notes ?? "", IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 165, Margin = new Thickness(0, 12, 0, 0) });
             page.Children.Add(_status); page.Children.Add(_progress);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-            _action.Style = Ui.Find("PrimaryButton"); buttons.Children.Add(_action); buttons.Children.Add(_later); page.Children.Add(buttons);
+            _action.Style = Ui.Find("PrimaryButton"); buttons.Children.Add(_action); buttons.Children.Add(_later);
+            var never = new Button { Content = "이 버전 건너뛰기", Margin = new Thickness(8, 0, 0, 0) };
+            never.Click += (s, e) => { if (_downloading) return; skip(); Close(); };
+            buttons.Children.Add(never);
+            page.Children.Add(buttons);
             _status.Text = relocate
                 ? "동기화 또는 네트워크 폴더에서 실행 중이므로 로컬 앱 폴더에 새 버전을 설치합니다. 기존 폴더와 서명은 유지됩니다."
                 : "설정과 서명 보관함을 유지한 채 Fanak을 재시작합니다.";

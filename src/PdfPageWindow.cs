@@ -59,6 +59,8 @@ namespace Fanak
         private readonly Button _extract = new Button { Content = "선택 페이지 추출" };
         private readonly Button _reset = new Button { Content = "초기화" };
         private readonly Button _save = new Button { Content = "편집본 저장", IsDefault = true };
+        private readonly TextBox _range = new TextBox { MinWidth = 110, ToolTip = "원본 쪽 번호. 예: 1-5, 8" };
+        private readonly Button _selectRange = new Button { Content = "선택", Margin = new Thickness(6, 0, 0, 0) };
         private bool _loading;
         private bool _closed;
 
@@ -78,7 +80,7 @@ namespace Fanak
             var root = new DockPanel { Margin = new Thickness(20) };
             var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             heading.Children.Add(Ui.Heading(Path.GetFileName(file)));
-            heading.Children.Add(Ui.Hint("썸네일을 드래그해 순서를 바꾸세요. Ctrl 또는 Shift로 여러 페이지를 선택할 수 있습니다."));
+            heading.Children.Add(Ui.Hint("썸네일을 드래그해 순서를 바꾸세요. Ctrl 또는 Shift로 여러 페이지를 선택할 수 있습니다.\n단축키: Delete 삭제, Ctrl+←/→ 회전, Alt+↑/↓ 이동"));
             _summary.Margin = new Thickness(0, 4, 0, 0);
             heading.Children.Add(_summary);
             DockPanel.SetDock(heading, Dock.Top);
@@ -110,6 +112,15 @@ namespace Fanak
                 button.Margin = new Thickness(3);
                 controls.Children.Add(button);
             }
+            var ranges = new DockPanel { Margin = new Thickness(3, 0, 3, 8) };
+            var rangeLabel = new TextBlock { Text = "쪽 범위 ", VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(rangeLabel, Dock.Left);
+            DockPanel.SetDock(_selectRange, Dock.Right);
+            ranges.Children.Add(rangeLabel);
+            ranges.Children.Add(_selectRange);
+            ranges.Children.Add(_range);
+            DockPanel.SetDock(ranges, Dock.Top);
+            right.Children.Add(ranges);
             DockPanel.SetDock(controls, Dock.Top);
             right.Children.Add(controls);
             _previewLabel.Margin = new Thickness(0, 7, 0, 0);
@@ -132,6 +143,14 @@ namespace Fanak
             _reset.Click += (s, e) => ResetPages();
             _save.Click += (s, e) => Save(false);
             close.Click += (s, e) => Close();
+            _selectRange.Click += (s, e) => SelectRange();
+            _range.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key != Key.Enter) return;
+                e.Handled = true; // Enter would otherwise press the default save button.
+                SelectRange();
+            };
+            _pages.PreviewKeyDown += OnPageKey;
             Loaded += LoadPages;
             Closed += (s, e) =>
             {
@@ -206,6 +225,47 @@ namespace Fanak
             }
             if (_pages.Items.Count > 0) _pages.SelectedIndex = 0;
             UpdatePositions();
+        }
+
+        private void OnPageKey(object sender, KeyEventArgs e)
+        {
+            ModifierKeys modifiers = Keyboard.Modifiers;
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.Delete && modifiers == ModifierKeys.None) RemoveSelected();
+            else if (key == Key.Left && modifiers == ModifierKeys.Control) RotateSelected(270);
+            else if (key == Key.Right && modifiers == ModifierKeys.Control) RotateSelected(90);
+            else if (key == Key.Up && modifiers == ModifierKeys.Alt) _pages.MoveSelected(-1);
+            else if (key == Key.Down && modifiers == ModifierKeys.Alt) _pages.MoveSelected(1);
+            else return;
+            e.Handled = true;
+        }
+
+        // Uses the numbers of the source PDF, which stay put while pages are moved or removed.
+        internal static HashSet<int> ParseRange(string text, int count)
+        {
+            var pages = new HashSet<int>();
+            foreach (string part in System.Text.RegularExpressions.Regex.Replace(text, @"\s*[-~]\s*", "-").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] ends = part.Split('-');
+                int first, last;
+                if (ends.Length > 2 || !int.TryParse(ends[0], out first) || !int.TryParse(ends[ends.Length - 1], out last) || first < 1 || last < first || last > count) return null;
+                for (int page = first; page <= last; page++) pages.Add(page);
+            }
+            return pages.Count == 0 ? null : pages;
+        }
+
+        private void SelectRange()
+        {
+            HashSet<int> wanted = ParseRange(_range.Text, _original.Count);
+            if (wanted == null)
+            {
+                _loadingStatus.Text = "쪽 범위를 1-5, 8처럼 입력하세요. (1~" + _original.Count + "쪽)";
+                return;
+            }
+            _pages.UnselectAll();
+            foreach (PageRow row in Rows.Where(row => wanted.Contains(row.Edit.Number)).ToArray()) _pages.SelectedItems.Add(row.Item);
+            _loadingStatus.Text = _pages.SelectedItems.Count + "쪽을 선택했습니다.";
+            if (_pages.SelectedItem != null) _pages.ScrollIntoView(_pages.SelectedItem);
         }
 
         private void RotateSelected(int angle)

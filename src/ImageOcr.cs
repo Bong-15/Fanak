@@ -29,9 +29,8 @@ namespace Fanak
             return new[] { new OcrLanguageOption { Name = "시스템 언어 (자동)", Tag = "" } }.Concat(installed).ToArray();
         }
 
-        internal static string Recognize(string file, string language, CancellationToken cancel)
+        internal static OcrEngine CreateEngine(string language)
         {
-            cancel.ThrowIfCancellationRequested();
             OcrEngine engine;
             if (string.IsNullOrEmpty(language))
             {
@@ -44,7 +43,13 @@ namespace Fanak
             }
             else engine = OcrEngine.TryCreateFromLanguage(new Language(language));
             if (engine == null) throw new InvalidOperationException("선택한 Windows 글자 인식(OCR) 언어가 설치되어 있지 않습니다.");
+            return engine;
+        }
 
+        internal static string Recognize(string file, string language, CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            OcrEngine engine = CreateEngine(language);
             BitmapSource image = Converter.LoadUpright(file);
             int maximum = checked((int)OcrEngine.MaxImageDimension);
             if (Math.Max(image.PixelWidth, image.PixelHeight) > maximum)
