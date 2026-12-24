@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import math
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QTimer, Signal
@@ -89,6 +90,9 @@ def draw_icon(painter, action, rect, color):
 
 def font(pixels, weight=QFont.Weight.Normal):
     result = QFont(QApplication.font())
+    if sys.platform == "darwin":
+        # The system font borrows its Korean letters, and those stay thin when the Latin ones turn bold.
+        result.setFamilies(["Apple SD Gothic Neo"])
     result.setPixelSize(pixels)
     result.setWeight(weight)
     return result
@@ -356,8 +360,9 @@ class QuickDropPalette(QWidget):
         top += fox + gap
         for (text, size, color, weight), height in zip(lines, heights):
             face = font(size, weight)
-            # Longer than the disc is wide only with an unusual system font.
-            while QFontMetricsF(face).horizontalAdvance(text) > self.CENTER * 2 - 16 and face.pixelSize() > 8:
+            # The disc gets narrower towards its lower edge.
+            reach = min(self.CENTER - 1, max(abs(top), abs(top + height)))
+            while QFontMetricsF(face).horizontalAdvance(text) > 2 * math.sqrt(self.CENTER ** 2 - reach ** 2) - 6 and face.pixelSize() > 8:
                 face.setPixelSize(face.pixelSize() - 1)
             painter.setFont(face)
             painter.setPen(QColor(color))

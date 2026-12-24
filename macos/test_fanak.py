@@ -180,8 +180,9 @@ def test_figure_export(tmp_path):
         with Image.open(path) as saved:
             assert saved.width == 1181
             left, top, right, bottom = figure.content_area(saved)
-            # The slack of one scan pixel is wide here only because the second page holds a single narrow line.
-            assert max(left, saved.width - right, top, saved.height - bottom) < 24
+            # Up to three pixels of the 2000-pixel scan, which are wide here because a line of text fills the whole figure.
+            slack = 3 * 360 / 2000 * saved.width / (12 if saved.height > saved.width else 100)
+            assert max(left, saved.width - right, top, saved.height - bottom) < slack
     for bad in (figure.FigureOptions(5), figure.FigureOptions(float("nan")), figure.FigureOptions(85, 0), figure.FigureOptions(85, 300, "JPG")):
         with pytest.raises(ValueError):
             figure.export(source, bad)
