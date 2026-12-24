@@ -8,6 +8,8 @@ from pathlib import Path
 import fanak_core as core
 import fanak_documents as documents
 import fanak_advanced as advanced
+import fanak_figure as figure
+import fanak_searchable as searchable
 
 
 def parser():
@@ -35,6 +37,12 @@ def parser():
     command.add_argument("--keep-canvas", action="store_true")
     command.add_argument("--signature", type=Path)
     command.add_argument("--placement", action="append", default=[])
+    command.add_argument("--figure-width", type=float, default=174)
+    command.add_argument("--gray", action="store_true")
+    command.add_argument("--no-trim", action="store_true")
+    command.add_argument("--a4", type=float, metavar="MARGIN_MM")
+    command.add_argument("--set-password", action="store_true")
+    command.add_argument("--password-stdin", action="store_true")
     command.add_argument("--gui-smoke", action="store_true")
     command.add_argument("--version", action="version", version=core.APP_VERSION)
     command.add_argument("files", nargs="*", type=Path)
@@ -53,7 +61,13 @@ def run_command(args):
     if action == "IMGMERGE":
         return [core.image_merge(files, args.layout, args.columns, args.gap, args.image_dpi, args.transparent, args.labels, target or "PNG")]
     if action == "PDF" and all(path.suffix.lower() in core.IMAGE_EXTS for path in files):
-        return [core.images_to_pdf(files)]
+        return [core.images_to_pdf(files, args.a4)]
+    if action == "PDFPASSWORD":
+        # Never an argument, which every other program could read in the process list.
+        if not args.password_stdin:
+            raise ValueError("암호는 --password-stdin으로 전달하세요.")
+        password = sys.stdin.buffer.readline().decode("utf-8").rstrip("\r\n")
+        return [core.pdf_password(path, password, args.set_password) for path in files]
     if action == "PDFEDIT":
         if len(files) != 1:
             raise ValueError("PDF 한 개를 선택하세요.")
@@ -76,6 +90,10 @@ def run_command(args):
             output = advanced.run(path, "PDF" + action)
         elif action in advanced.ADVANCED_ACTIONS:
             output = advanced.run(path, action, not args.keep_canvas)
+        elif action == "FIGURE":
+            output = figure.export(path, figure.FigureOptions(args.figure_width, args.dpi or 300, target or "TIFF", args.gray, not args.no_trim))
+        elif action == "PDFOCR":
+            output = searchable.create(path, args.ocr_language)
         elif action == "RESIZE":
             output = core.image_convert(path, target or "ORIGINAL", size=tuple(map(int, args.size.split(","))), keep_ratio=not args.stretch)
         elif action == "IMGCOMPRESS":

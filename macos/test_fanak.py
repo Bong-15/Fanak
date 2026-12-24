@@ -16,6 +16,8 @@ import fanak_core as core
 import fanak_documents as docs
 import fanak_advanced as advanced
 import fanak_updates as updates
+import fanak_figure as figure
+import fanak_searchable as searchable
 
 
 def picture(path, color, size=(240, 120), dpi=300):
@@ -148,6 +150,187 @@ def test_pdf_operations(tmp_path):
         with pikepdf.Pdf.open(result) as signed:
             assert "/SMask" in signed.pages[page - 1].Resources.XObject["/FanakSignature"]
     assert digest(a) == original
+
+
+def test_figure_export(tmp_path):
+    image = Image.new("RGBA", (3000, 2000), "white")
+    ImageDraw.Draw(image).rectangle((500, 400, 2499, 1399), fill=(20, 60, 120))
+    source = tmp_path / "그림.png"
+    image.save(source)
+    before = digest(source)
+    assert figure.inspect(source) == ((3000, 2000), (2000, 1000))
+    options = figure.FigureOptions(85, 300)
+    [output] = figure.export(source, options)
+    assert output.name == "그림_85mm_300dpi.tif" and not options.low_resolution
+    with Image.open(output) as saved:
+        assert saved.size == (1004, 502) and saved.mode == "RGB" and abs(core.dpi_of(saved)[0] - 300) < .1
+    # Too few pixels: they are kept, and the file states what they reach.
+    options = figure.FigureOptions(174, 600, "PNG", gray=True)
+    [output] = figure.export(source, options)
+    assert output.name == "그림_174mm_292dpi.png" and options.low_resolution == ["그림.png 292 DPI"]
+    with Image.open(output) as saved:
+        assert saved.size == (2000, 1000) and saved.mode == "L"
+    [output] = figure.export(source, figure.FigureOptions(85, 300, trim=False))
+    with Image.open(output) as saved:
+        assert saved.size == (1004, 669)
+    pdf = create_pdf(tmp_path / "그림.pdf", 2)
+    outputs = figure.export(pdf, figure.FigureOptions(100, 300))
+    assert [path.name for path in outputs] == ["그림_p1_100mm_300dpi.tif", "그림_p2_100mm_300dpi.tif"]
+    for path in outputs:
+        with Image.open(path) as saved:
+            assert saved.width == 1181
+            left, top, right, bottom = figure.content_area(saved)
+            # The slack of one scan pixel is wide here only because the second page holds a single narrow line.
+            assert max(left, saved.width - right, top, saved.height - bottom) < 24
+    for bad in (figure.FigureOptions(5), figure.FigureOptions(float("nan")), figure.FigureOptions(85, 0), figure.FigureOptions(85, 300, "JPG")):
+        with pytest.raises(ValueError):
+            figure.export(source, bad)
+    assert digest(source) == before
+
+
+def test_pdf_password_and_a4(tmp_path):
+    source = create_pdf(tmp_path / "문서.pdf", 2)
+    locked = core.pdf_password(source, "비밀 pw", True)
+    assert locked.name == "문서_암호설정.pdf" and core.pdf_encrypted(locked)
+    with pytest.raises(pikepdf.PasswordError):
+        pikepdf.Pdf.open(locked)
+    with pytest.raises(ValueError, match="맞지 않습니다"):
+        core.pdf_password(locked, "wrong", False)
+    with pytest.raises(ValueError, match="암호가 걸린"):
+        core.pdf_page_count(locked)
+    with pytest.raises(ValueError, match="이미 암호"):
+        core.pdf_password(locked, "x", True)
+    with pytest.raises(ValueError, match="걸려 있지"):
+        core.pdf_password(source, "x", False)
+    opened = core.pdf_password(locked, "비밀 pw", False)
+    assert core.pdf_page_count(opened) == 2 and not core.pdf_encrypted(opened)
+
+    wide = picture(tmp_path / "wide.png", "red", (3000, 1500), 100)
+    small = picture(tmp_path / "small.png", "blue", (300, 600), 300)
+    with pikepdf.Pdf.open(core.images_to_pdf([wide, small], 15)) as pdf:
+        assert [round(float(value)) for value in pdf.pages[0].mediabox] == [0, 0, 842, 595]
+        assert [round(float(value)) for value in pdf.pages[1].mediabox] == [0, 0, 595, 842]
+        first, second = (page.Contents.read_bytes().split() for page in pdf.pages)
+        assert abs(float(first[5]) - 15 * 72 / 25.4) < .1 and abs(float(second[1]) - 72) < .01
+    assert sorted(["scan10.png", "Scan2.png", "scan1.png"], key=core.natural_key) == ["scan1.png", "Scan2.png", "scan10.png"]
+    assert core.parse_range("1-3, 5 7 ~ 8", 8) == {1, 2, 3, 5, 7, 8}
+    assert [core.parse_range(text, 8) for text in ("", "0", "3-1", "9", "a", "1-2-3")] == [None] * 6
+
+
+def scan_pdf(path):
+    """Pages turned, shifted, stamped and with unbalanced drawing, as real scanners and downloads leave them."""
+    with pikepdf.Pdf.new() as pdf:
+        photo = pdf.make_indirect(core.pdf_image_object(pdf, Image.new("RGB", (60, 80), "#eeeeee")))
+        helvetica = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+        shared = pdf.make_indirect(pikepdf.Dictionary(XObject=pikepdf.Dictionary(I=photo), Font=pikepdf.Dictionary(FanakText=helvetica)))
+        for rotation, x, y, extra in ((0, 0, 0, ""), (90, 0, 0, ""), (180, 0, 0, ""), (270, -100, 300, ""), (0, -100, 300, "q 2 0 0 2 50 50 cm"),
+                                      (0, 0, 0, "BT /FanakText 9 Tf 60 20 Td (Downloaded from example.org) Tj ET"), (0, 0, 0, None)):
+            page = pdf.add_blank_page(page_size=(600, 800))
+            page.MediaBox = pikepdf.Array([x, y, x + 600, y + 800])
+            if x:
+                page.CropBox = pikepdf.Array([x + 30, y + 50, x + 580, y + 760])
+            page.obj["/Rotate"] = rotation
+            page.Resources = shared
+            text = " ".join(f"BT /FanakText 9 Tf 40 {40 + row * 12} Td (Regular text that is already here in line {row}) Tj ET" for row in range(20))
+            page.Contents = pdf.make_stream((f"q 600 0 0 800 {x} {y} cm /I Do Q {text if extra is None else extra}").encode())
+        pdf.save(path)
+    return path
+
+
+def recognised(size, angle=0.0):
+    """What the recogniser would answer: two lines, turned by the angle around the middle of the page."""
+    import math
+    width, height = size
+
+    def quad(x0, y0, x1, y1):
+        result = []
+        for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            dx, dy = (x - .5) * width, (y - .5) * height
+            result += [.5 + (dx * math.cos(angle) - dy * math.sin(angle)) / width, .5 + (dx * math.sin(angle) + dy * math.cos(angle)) / height]
+        return result
+
+    return [{"text": "유산소 운동은 health", "quad": quad(.2, .3, .7, .33), "words": [
+                {"text": "유산소", "quad": quad(.2, .3, .35, .33)}, {"text": "운동은", "quad": quad(.37, .302, .5, .33)}, {"text": "health", "quad": quad(.52, .3, .7, .331)}]},
+            # Every word with the box of the whole line, as some languages report it.
+            {"text": "혈압을 낮춘다", "quad": quad(.2, .5, .5, .53), "words": [
+                {"text": "혈압을", "quad": quad(.2, .5, .5, .53)}, {"text": "낮춘다", "quad": quad(.2, .5, .5, .53)}]},
+            # Lies on the stamp of one page, and must not be found twice there.
+            {"text": "Downloaded", "quad": quad(.1, .955, .17, .98), "words": [{"text": "Downloaded", "quad": quad(.1, .955, .17, .98)}]}]
+
+
+@pytest.mark.parametrize("angle", [0, .06, -.1])
+def test_searchable_pdf(tmp_path, monkeypatch, angle):
+    import ctypes
+    import math
+    import pypdfium2 as pdfium
+    source = scan_pdf(tmp_path / "스캔.pdf")
+    before, sizes, progress = digest(source), [], []
+
+    def fake(image, language):
+        assert language == "ko-KR"
+        sizes.append(image.size)
+        return recognised(image.size, angle)
+
+    monkeypatch.setattr(core, "ocr_lines", fake)
+    result = searchable.create(source, "ko-KR", lambda page, count: progress.append((page, count)))
+    assert result.name == "스캔_검색가능.pdf" and digest(source) == before
+    assert len(sizes) == 6 and progress == [(page, 7) for page in range(1, 8)]
+    for number in range(1, 8):
+        assert core.pdf_render(source, number, 100).tobytes() == core.pdf_render(result, number, 100).tobytes()
+    raw = pdfium.raw
+    with pdfium.PdfDocument(str(result)) as document:
+        for index in range(7):
+            page = document[index]
+            text = page.get_textpage()
+
+            def find(value):
+                search, found = text.search(value), []
+                while (hit := search.get_next()):
+                    found.append(hit)
+                return found
+
+            if index == 6:
+                assert not find("유산소")
+                continue
+            assert len(find("유산소 운동은 health")) == 1, (index, text.get_text_range())
+            assert len(find("혈압을 낮춘다")) == 1
+            if not (index == 5 and angle):
+                assert len(find("Downloaded")) == 1
+            width, height = page.get_size()
+            for value, x, y in (("유산소", .275, .315), ("health", .61, .315), ("낮춘다", .2 + .3 * 10 / 13, .515)):
+                start, count = find(value)[0]
+                boxes = [text.get_charbox(start + offset, loose=True) for offset in range(count)]
+                middle = [(min(b[side] for b in boxes) + max(b[side + 2] for b in boxes)) / 2 for side in (0, 1)]
+                device = ctypes.c_int(), ctypes.c_int()
+                raw.FPDF_PageToDevice(page, 0, 0, 10000, 10000, 0, *middle, *device)
+                dx, dy = (x - .5) * width, (y - .5) * height
+                expected = .5 + (dx * math.cos(angle) - dy * math.sin(angle)) / width, .5 + (dx * math.sin(angle) + dy * math.cos(angle)) / height
+                assert all(abs(got.value / 10000 - want) < .012 for got, want in zip(device, expected)), (index, value, [d.value for d in device], expected)
+            text.close()
+            page.close()
+    with pytest.raises(ValueError, match="이미 글자"):
+        searchable.create(core.pdf_edit(source, [(7, 0)], extract=True), "ko-KR")
+
+
+def test_searchable_pdf_limits(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "ocr_lines", lambda image, language: recognised(image.size))
+    source = scan_pdf(tmp_path / "스캔.pdf")
+    restricted, locked = tmp_path / "제한.pdf", tmp_path / "잠김.pdf"
+    with pikepdf.Pdf.open(source) as pdf:
+        pdf.save(restricted, encryption=pikepdf.Encryption(owner="x", user="", allow=pikepdf.Permissions(extract=False)))
+        pdf.save(locked, encryption=pikepdf.Encryption(owner="x", user="y"))
+    with pikepdf.Pdf.open(searchable.create(restricted)) as pdf:
+        assert pdf.is_encrypted and not pdf.allow.extract
+    with pytest.raises(ValueError, match="암호가 걸린"):
+        searchable.create(locked)
+    files = set(tmp_path.iterdir())
+    calls = []
+    with pytest.raises(core.Cancelled):
+        searchable.create(source, "", lambda *page: calls.append(page), lambda: len(calls) >= 2)
+    monkeypatch.setattr(core, "ocr_lines", lambda image, language: [])
+    with pytest.raises(ValueError, match="글자를 찾지"):
+        searchable.create(core.images_to_pdf([picture(tmp_path / "빈.png", "white")]))
+    assert set(tmp_path.iterdir()) - files == {tmp_path / "빈.png", tmp_path / "빈.pdf"}
 
 
 def test_advanced_images_and_documents(tmp_path):
@@ -463,7 +646,8 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     def fail_on_dialog(_parent, exception):
         raise AssertionError(str(exception))
     monkeypatch.setattr(fanak_ui, "error", fail_on_dialog)
-    from fanak_ui import FanakWindow, ImageMergeDialog, PdfEditDialog, PdfSignDialog, SignatureDialog, CropDialog
+    from fanak_ui import FanakWindow, ImageMergeDialog, PdfEditDialog, PdfSignDialog, SignatureDialog, CropDialog, FigureDialog, PasswordDialog, ImagePdfDialog
+    import fanak_figure as core_figure
     a = picture(tmp_path / "A.png", "red")
     b = picture(tmp_path / "B.png", "blue")
     widget = FanakWindow()
@@ -471,17 +655,35 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     assert widget.action_buttons["IMGMERGE"].isEnabled()
     assert not widget.action_buttons["PDFSIGN"].isEnabled()
     assert widget.palette is not None
-    from PySide6.QtCore import QPointF
-    widget.palette.configure([str(a)])
-    assert {"WEBP", "HEIC", "HALF", "BACKGROUND"} <= set(widget.palette.actions)
-    assert "PDFSPLIT" not in widget.palette.actions
-    assert not widget.palette.thumbnail.isNull()
-    assert widget.palette.selection(QPointF(225, 72)) == 0
-    assert widget.palette.selection(QPointF(225, 225)) == -1
-    assert not widget.palette.grab().isNull()
-    widget.palette.configure([str(create_pdf(tmp_path / "palette.pdf", 2))])
-    assert {"PDFDOCX", "PDFTXT", "PDFSPLIT"} <= set(widget.palette.actions)
-    assert "BACKGROUND" not in widget.palette.actions
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent
+    import fanak_menu
+    import math
+    palette = widget.palette
+    palette.configure([str(a)])
+    assert palette.actions == ["JPG", "TIFF", "PDF", "CROP", "FIGURE", "IMGTOOLS", "DPI", "MORE"]
+    pdf = create_pdf(tmp_path / "palette.pdf", 2)
+    video, word = tmp_path / "v.mov", tmp_path / "w.docx"
+    for path in (video, word):
+        path.write_bytes(b"x")
+    for paths, expected in (([pdf], ["PNG", "MD", "PDFDOCX", "PDFEDIT", "PDFSIGN", "COMPRESS", "PDFPASSWORD", "PDFOCR", "MORE"]),
+                            ([pdf, a], ["PDFSIGN"]), ([word], ["MD", "DOCPDF", "HWP"]),
+                            ([video], ["MP4", "MP3", "VIDGIF", "HD720", "HD1080", "VIDCOMPRESS", "MUTE", "MORE"])):
+        palette.configure([str(path) for path in paths])
+        assert palette.actions == expected
+        # Every direction inside the ring belongs to an item, and the middle of each item to itself.
+        for index in range(len(expected)):
+            assert palette.selection(palette.polar(140, palette.middle(index)) + QPointF(220, 220)) == index
+        assert all(palette.selection(palette.polar(140, angle) + QPointF(220, 220)) >= 0 for angle in range(360))
+        for palette.hover in range(-1, len(expected)):
+            assert not palette.grab().isNull()
+    assert palette.selection(QPointF(220, 220)) == palette.selection(QPointF(1, 1)) == -1
+    palette.configure([str(tmp_path)])
+    assert not palette.actions and "폴더" in palette.message and not palette.grab().isNull()
+    assert set(fanak_menu.ICONS) <= set(fanak_menu.ACTIONS) and all(fanak_menu.icon_renderer(shape, "#000000").isValid() for shape in fanak_menu.SHAPES)
+    # Everything the menu can offer is a button of the window, apart from the two that lead there.
+    assert set(fanak_menu.ORDER) - {"IMGTOOLS", "MORE"} == set(widget.action_buttons)
+    assert not widget.action_buttons["IMGMERGE"].isHidden() and widget.action_buttons["PDFOCR"].isHidden()
     widget.progress_ring.running(True)
     assert widget.progress_ring.timer.isActive() and not widget.progress_ring.grab().isNull()
     widget.progress_ring.running(False)
@@ -544,21 +746,159 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     pages.rotate(90)
     pages.list.shift(-1)
     assert pages.pages()[0] == (2, 90)
+    pages.range.setText("1")
+    pages.select_range()
+    assert [item.text() for item in pages.list.selectedItems()] == ["1쪽"]
+
+    def press(key, modifiers=Qt.KeyboardModifier.NoModifier):
+        # A Mac adds the keypad flag to arrow keys.
+        qt_app.sendEvent(pages.list, QKeyEvent(QEvent.Type.KeyPress, key, modifiers | Qt.KeyboardModifier.KeypadModifier))
+
+    press(Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    press(Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+    assert pages.pages() == [(1, 270), (2, 90)]
+    press(Qt.Key.Key_Backspace)
+    assert pages.pages() == [(2, 90)]
+    pages.range.setText("3")
+    pages.select_range()
+    assert "1~2쪽" in pages.message.text()
+    figures = FigureDialog(widget, [a, pdf], 300)
+    figures.sizes[a] = core_figure.inspect(a)
+    figures.refresh()
+    assert "35 DPI로 저장" in figures.report.text() and "새로 그립니다" in figures.report.text()
+    figures.width_mm.setCurrentText("abc")
+    assert figures.options() is None and not figures.buttons.button(figures.buttons.StandardButton.Save).isEnabled()
+    password = PasswordDialog(widget, [pdf])
+    save = password.buttons.button(password.buttons.StandardButton.Save)
+    assert password.protect.isChecked() and not save.isEnabled()
+    password.password.setText("x")
+    assert not save.isEnabled()
+    password.again.setText("x")
+    assert save.isEnabled()
+    images = ImagePdfDialog(widget, [b, a])
+    assert images.list.values() == [str(a), str(b)] and images.paper.itemData(2) == 15
     signing = PdfSignDialog(widget, pdf, a)
     assert signing.placement_list()
     signing.page.setValue(2)
     signing.size.setValue(30)
     assert len(signing.placement_list()) == 2
-    for window in (merge, crop, sig, pages, signing, widget):
+    for window in (merge, crop, sig, pages, signing, figures, password, images, widget):
         window.hide()
         window.deleteLater()
     qt_app.processEvents()
+
+
+def test_jobs_and_retry(qt_app, tmp_path, monkeypatch):
+    import time
+    import fanak_ui
+    messages = []
+    monkeypatch.setattr(fanak_ui, "error", lambda _parent, message: messages.append(str(message)))
+    widget = fanak_ui.FanakWindow()
+    widget.settings["notifications"] = False
+
+    def wait():
+        deadline = time.monotonic() + 30
+        while widget.job is not None and time.monotonic() < deadline:
+            qt_app.processEvents()
+            time.sleep(.005)
+        assert widget.job is None
+
+    good, bad = picture(tmp_path / "a.png", "red"), tmp_path / "b.png"
+    bad.write_bytes(b"broken")
+    widget.add_files([str(good), str(bad)])
+    widget.select_action("JPG")
+    wait()
+    assert len(widget.outputs) == 1 and [name for name, _ in widget.failed] == ["b.png"] and not widget.retry.isHidden() and messages
+    picture(bad, "blue")
+    widget.retry_failed()
+    wait()
+    assert [Path(path).name for path in widget.outputs] == ["b_변환.jpg"] and not widget.failed and widget.retry.isHidden()
+
+    # Pages are reported, and cancelling between them leaves no file.
+    source, seen = scan_pdf(tmp_path / "scan.pdf"), []
+    monkeypatch.setattr(core, "ocr_lines", lambda image, language: recognised(image.size))
+    widget.files.clear()
+    widget.add_files([str(source)])
+    widget.batch([source], lambda path: searchable.create(path, "", widget.job_page, widget.job_cancelled))
+    widget.job.signals.page.connect(lambda page, count: (seen.append((page, count)), widget.cancel_job() if page == 2 else None))
+    wait()
+    assert seen[:2] == [(1, 7), (2, 7)] and not widget.outputs and not widget.failed and widget.status.text().startswith("중단")
+    widget.batch([source], lambda path: searchable.create(path, "", widget.job_page, widget.job_cancelled))
+    wait()
+    assert [Path(path).name for path in widget.outputs] == ["scan_검색가능.pdf"]
+    widget.deleteLater()
 
 
 @pytest.fixture(scope="session")
 def qt_app():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Apple Vision requires macOS")
+@pytest.mark.parametrize("turn, tilt", [(0, 0), (0, 3), (0, -5), (90, 0), (180, 0), (270, 0)])
+def test_native_searchable_pdf(tmp_path, turn, tilt):
+    """A real scan, read by Apple Vision: the words can be found, and lie where they are printed."""
+    import ctypes
+    import math
+    import pypdfium2 as pdfium
+    size = (1654, 2339)
+    font = ImageFont.truetype("/System/Library/Fonts/AppleSDGothicNeo.ttc", 44)
+    image = Image.new("RGB", size, "white")
+    lines = ["규칙적인 유산소 운동은 혈압을 낮춘다", "Regular exercise lowers blood pressure", "참가자 128명을 12주 동안 추적하였다"]
+    drawing = ImageDraw.Draw(image)
+    places = {}
+    for index, line in enumerate(lines * 3):
+        drawing.text((200, 400 + index * 140), line, font=font, fill="#202020")
+    for index, word in ((0, "유산소"), (1, "exercise"), (1, "pressure"), (2, "추적하였다")):
+        start = lines[index].index(word)
+        x = 200 + (drawing.textlength(lines[index][:start], font=font) + drawing.textlength(lines[index][:start + len(word)], font=font)) / 2
+        places[word] = x - size[0] / 2, 400 + index * 140 + 30 - size[1] / 2
+    # The picture is stored turned, and the page turns it back, as scanners do.
+    image = image.rotate(tilt, fillcolor="white", resample=Image.Resampling.BICUBIC).rotate(turn, expand=True)
+    source = tmp_path / "스캔.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        width, height = image.width * .36, image.height * .36
+        page = pdf.add_blank_page(page_size=(width, height))
+        page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(I=core.pdf_image_object(pdf, image)))
+        page.Contents = pdf.make_stream(f"q {width} 0 0 {height} 0 0 cm /I Do Q".encode())
+        page.obj["/Rotate"] = turn
+        pdf.save(source)
+    result = searchable.create(source)
+    assert core.pdf_render(source, 1, 100).tobytes() == core.pdf_render(result, 1, 100).tobytes()
+    angle = math.radians(-tilt)
+    with pdfium.PdfDocument(str(result)) as document:
+        page = document[0]
+        text = page.get_textpage()
+        print(text.get_text_range())
+        for word, (dx, dy) in places.items():
+            search, hits = text.search(word), []
+            while (hit := search.get_next()):
+                hits.append(hit)
+            assert len(hits) == 3, (word, hits, text.get_text_range())
+            boxes = [text.get_charbox(hits[0][0] + offset, loose=True) for offset in range(len(word))]
+            middle = [(min(b[side] for b in boxes) + max(b[side + 2] for b in boxes)) / 2 for side in (0, 1)]
+            device = ctypes.c_int(), ctypes.c_int()
+            pdfium.raw.FPDF_PageToDevice(page, 0, 0, *size, 0, *middle, *device)
+            expected = size[0] / 2 + dx * math.cos(angle) - dy * math.sin(angle), size[1] / 2 + dx * math.sin(angle) + dy * math.cos(angle)
+            assert all(abs(got.value - want) < 40 for got, want in zip(device, expected)), (word, [d.value for d in device], expected)
+        assert len(list(iter(text.search("운동은 혈압을").get_next, None))) == 3
+        text.close()
+        page.close()
+
+
+def test_window_pictures(tmp_path, record_property):
+    """Draws the windows with this system's fonts. The build keeps the test report, so the pictures travel in it."""
+    import base64
+    import subprocess
+    subprocess.run([sys.executable, str(Path(__file__).with_name("preview_shots.py")), str(tmp_path)], check=True, timeout=120)
+    pictures = sorted(tmp_path.glob("*.png"))
+    assert len(pictures) == 15
+    if sys.platform == "darwin":
+        for path in pictures:
+            data = io.BytesIO()
+            Image.open(path).convert("RGB").save(data, "JPEG", quality=80)
+            record_property(path.stem, base64.b64encode(data.getvalue()).decode("ascii"))
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Apple Vision requires macOS")

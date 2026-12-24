@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from docx import Document
+import pdfplumber
 import pikepdf
 from fanak_core import APP_VERSION
 import fanak_advanced as advanced
@@ -16,11 +17,11 @@ import fanak_advanced as advanced
 executable = str(Path(sys.argv[1]).resolve())
 
 
-def run(*args, platform=None):
+def run(*args, platform=None, text=None):
     environment = os.environ.copy()
     if platform:
         environment["QT_QPA_PLATFORM"] = platform
-    result = subprocess.run([executable, *map(str, args)], capture_output=True, text=True, encoding="utf-8", timeout=180, env=environment)
+    result = subprocess.run([executable, *map(str, args)], capture_output=True, text=True, encoding="utf-8", timeout=180, env=environment, input=text)
     if result.returncode:
         raise RuntimeError(f"{args}: {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.stdout.strip()
@@ -42,6 +43,14 @@ with tempfile.TemporaryDirectory(prefix="fanak-package-") as folder:
     assert len(pikepdf.Pdf.open(pdf).pages) == 2
     scan = Path(run("--convert", "PDFTXT", pdf))
     assert "FANAK IMAGE OCR 2026" in scan.read_text(encoding="utf-8")
+    searchable = Path(run("--convert", "PDFOCR", pdf))
+    with pdfplumber.open(searchable) as document:
+        assert "FANAK IMAGE OCR 2026" in document.pages[0].extract_text()
+    locked = Path(run("--convert", "PDFPASSWORD", "--set-password", "--password-stdin", pdf, text="비밀\n"))
+    unlocked = Path(run("--convert", "PDFPASSWORD", "--password-stdin", locked, text="비밀\n"))
+    assert len(pikepdf.Pdf.open(unlocked).pages) == 2
+    figure = Image.open(Path(run("--convert", "FIGURE", "--figure-width", "50", image)))
+    assert figure.width == 591 and figure.mode == "RGB"
     split = [Path(path) for path in run("--convert", "PDFSPLIT", pdf).splitlines()]
     assert len(split) == 2 and all(len(pikepdf.Pdf.open(path).pages) == 1 for path in split)
     editable = Document(Path(run("--convert", "PDFDOCX", pdf)))

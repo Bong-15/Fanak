@@ -1,4 +1,4 @@
-"""Test the published 1.6.1 -> 1.6.2 update path on an Apple Silicon CI runner."""
+"""Test the published 1.6.4 -> 1.7.0 update path on an Apple Silicon CI runner."""
 from __future__ import annotations
 
 import hashlib
@@ -18,18 +18,18 @@ from PIL import Image
 import fanak_core as core
 import fanak_updates as updates
 
-PREVIOUS = "1.6.1"
-PREVIOUS_TAG = "261222-macos-ver1.6.1"
-PREVIOUS_COMMIT = "bffad03acd97b59b9d640b78bfafe7f1e43af8da"
+PREVIOUS = "1.6.4"
+PREVIOUS_TAG = "261222-macos-ver1.6.4"
+PREVIOUS_COMMIT = "ec28a37c5a88754cddadf6bf7ba269eb9c8c26c5"
+TARGET = "1.7.0"
 
 
 def child(bundle):
-    # The source of this UI and updater is checked byte-for-byte against the
-    # published previous release before invoking the actual update dialog.
+    # Runs from a copy of the previous release's own source, so this is the update dialog its users see.
     from PySide6.QtCore import QTimer
     from fanak_ui import FanakApplication, FanakWindow, STYLE
 
-    core.APP_VERSION = PREVIOUS
+    assert core.APP_VERSION == PREVIOUS
     app = FanakApplication(["Fanak"])
     app.setStyleSheet(STYLE)
     app.setQuitOnLastWindowClosed(False)
@@ -43,10 +43,10 @@ def child(bundle):
         nonlocal clicked
         dialog = window.update_dialog
         if dialog is not None and not clicked:
-            if dialog.release.version != "1.6.2":
-                raise RuntimeError("Wrong release selected by 1.6.1")
+            if dialog.release.version != TARGET:
+                raise RuntimeError(f"Wrong release selected by {PREVIOUS}")
             clicked = True
-            print("PASS: previous update dialog found the published 1.6.2 release", flush=True)
+            print(f"PASS: previous update dialog found the published {TARGET} release", flush=True)
             dialog.action.click()
 
     timer = QTimer()
@@ -68,7 +68,7 @@ def running_pids(executable):
 def main():
     if sys.platform != "darwin" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Run the live update test on an isolated macOS CI runner")
-    if core.APP_VERSION != "1.6.2":
+    if core.APP_VERSION != TARGET:
         return
     with updates.request(updates.API, True) as response:
         releases = json.load(response)
@@ -76,18 +76,17 @@ def main():
     if not candidate or candidate.version != core.APP_VERSION:
         print("Live update test pending until the new release is published")
         return
-    previous = updates.select_release([r for r in releases if r.get("tag_name") == PREVIOUS_TAG], "1.6.0")
+    previous = updates.select_release([r for r in releases if r.get("tag_name") == PREVIOUS_TAG], "1.6.3")
     assert previous and previous.version == PREVIOUS
     root = Path(__file__).resolve().parent
     subprocess.run(["git", "fetch", "--depth=1", "origin", PREVIOUS_COMMIT], cwd=root, check=True, timeout=120)
-    for name in ("fanak_updates.py", "fanak_ui.py", "update_install.sh"):
-        old = subprocess.check_output(["git", "show", f"{PREVIOUS_COMMIT}:macos/{name}"], cwd=root)
-        assert old == (root / name).read_bytes(), f"Previous updater code differs: {name}"
-    old_core = subprocess.check_output(["git", "show", f"{PREVIOUS_COMMIT}:macos/fanak_core.py"], cwd=root)
-    assert old_core.replace(b'APP_VERSION = "1.6.1"', b'APP_VERSION = "1.6.2"', 1) == (root / "fanak_core.py").read_bytes()
 
     with tempfile.TemporaryDirectory(prefix="fanak-live-update-") as directory:
         folder = Path(directory).resolve()
+        archive = subprocess.check_output(["git", "archive", PREVIOUS_COMMIT, "macos", "src/Fanak.png"], cwd=root.parent)
+        subprocess.run(["/usr/bin/tar", "-x", "-C", str(folder)], input=archive, check=True)
+        previous_script = folder / "macos" / "live_update_smoke.py"
+        previous_script.write_bytes(Path(__file__).read_bytes())
         dmg = folder / "previous.dmg"
         updates.download(previous, dmg, lambda _: None, threading.Event())
         bundle = folder / "Fanak.app"
@@ -117,7 +116,7 @@ def main():
         expected_settings = {"dpi": 450, "notifications": False, "hotkey": False, "hotkey_keys": serialize_keys((key_binding(101, "F9"),)), "auto_check_updates": False}
         save_settings(expected_settings)
         try:
-            subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", str(bundle)], check=True, timeout=300)
+            subprocess.run([sys.executable, str(previous_script), "--child", str(bundle)], check=True, timeout=300)
             deadline = time.monotonic() + 90
             installed = ""
             while time.monotonic() < deadline:
@@ -136,7 +135,7 @@ def main():
             assert read_settings() == expected_settings
             assert hashlib.sha256(signature.read_bytes()).hexdigest() == signature_hash
             assert not list(folder.glob(".fanak-update-*")), "Update staging folder was not cleaned"
-            print("PASS: published Apple Silicon 1.6.1 -> 1.6.2 update dialog, verified DMG, original bundle replacement, relaunch, settings and signature preservation")
+            print(f"PASS: published Apple Silicon {PREVIOUS} -> {TARGET} update dialog, verified DMG, original bundle replacement, relaunch, settings and signature preservation")
         finally:
             for pid in running_pids(executable):
                 os.kill(pid, signal.SIGTERM)

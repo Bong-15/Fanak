@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import plistlib
 import shutil
@@ -13,19 +12,23 @@ from pathlib import Path
 from PIL import Image
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QThreadPool, QRunnable, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeyEvent, QKeySequence, QPainter, QPen, QPixmap, QPainterPath, QFont
+from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeyEvent, QKeySequence, QPainter, QPen, QPixmap, QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider,
     QSpinBox, QSplitter, QSystemTrayIcon, QTextEdit, QVBoxLayout, QWidget, QInputDialog,
-    QAbstractItemView, QProgressBar,
+    QAbstractItemView, QProgressBar, QRadioButton, QStyle, QStyleOptionButton, QStylePainter,
 )
 
 import fanak_core as core
 import fanak_documents as documents
 import fanak_advanced as advanced
+import fanak_figure as figure
+import fanak_searchable as searchable
 import fanak_updates as updates
+import fanak_menu as menu
+from fanak_menu import ACCENT, INK, MUTED, QuickDropPalette, available_actions
 from fanak_hotkeys import (
     DragHotkey, HotkeyKey, KEY_NAMES, MacInput, MODIFIER_CODES, MODIFIER_FLAGS,
     default_keys, hotkey_label, key_binding, native_key_label, normalize_keys, saved_keys, serialize_keys,
@@ -94,12 +97,16 @@ class OptionsDialog(QDialog):
         self.layout.addLayout(self.form)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("저장")
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("primary")
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
     def finish(self):
         self.layout.addWidget(self.buttons)
+
+    def can_save(self, ready):
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(ready)
 
 
 class ReorderList(QListWidget):
@@ -145,6 +152,101 @@ def order_controls(list_widget, delete=False):
     return layout
 
 
+class ActionButton(QPushButton):
+    """A card with the name of an action, what it does and, for tools, an icon."""
+    def __init__(self, action, slot):
+        super().__init__()
+        self.action = action
+        self.pdf = False
+        self.setMinimumHeight(52)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.describe(False)
+        self.clicked.connect(lambda: slot(action))
+
+    def describe(self, pdf):
+        self.pdf = pdf
+        self.setAccessibleName(menu.title(self.action))
+        self.setAccessibleDescription(menu.description(self.action, pdf))
+        self.setToolTip(menu.description(self.action, pdf))
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QStylePainter(self)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setOpacity(1 if self.isEnabled() else .4)
+        left = 12
+        if self.action in menu.ICONS:
+            menu.draw_icon(painter, self.action, QRectF(left, self.height() / 2 - 10, 20, 20), menu.ICON)
+            left += 30
+        width = self.width() - left - 8
+        for text, size, color, weight, top in ((menu.title(self.action), 13, INK, QFont.Weight.DemiBold, self.height() / 2 - 19),
+                                               (menu.description(self.action, self.pdf), 11, MUTED, QFont.Weight.Normal, self.height() / 2 + 1)):
+            face = menu.font(size, weight)
+            painter.setFont(face)
+            painter.setPen(QColor(color))
+            painter.drawText(QRectF(left, top, width, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             QFontMetrics(face).elidedText(text, Qt.TextElideMode.ElideRight, int(width)))
+
+
+class ActionPanel(QWidget):
+    """The actions that suit the chosen files, in the same two groups as the radial menu."""
+    WIDE = 520
+
+    def __init__(self, slot):
+        super().__init__()
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(8, 0, 8, 0)
+        self.empty = note("파일을 이 창으로 끌어오거나 “파일 선택…”을 누르면 할 수 있는 작업이 나타납니다.")
+        self.layout.addWidget(self.empty)
+        self.buttons, self.groups, self.shown = {}, [], None
+        for heading, actions in (("다른 형식으로 저장", [a for a in menu.ORDER if a in menu.FORMATS]),
+                                 ("편집·도구", [a for a in menu.ORDER if a not in menu.FORMATS and a not in ("IMGTOOLS", "MORE")])):
+            label = QLabel(heading)
+            label.setObjectName("note")
+            self.layout.addWidget(label)
+            grid = QGridLayout()
+            grid.setSpacing(8)
+            self.layout.addLayout(grid)
+            self.layout.addSpacing(10)
+            for action in actions:
+                self.buttons[action] = ActionButton(action, slot)
+                self.buttons[action].setParent(self)
+            self.groups.append((label, grid, actions))
+        self.layout.addStretch()
+
+    def show_actions(self, available, enabled, pdf):
+        for action, widget in self.buttons.items():
+            widget.setEnabled(enabled and action in available)
+            widget.describe(pdf)
+        self.arrange(available)
+
+    def arrange(self, available):
+        columns = 3 if self.width() >= self.WIDE else 2
+        if self.shown == (available, columns):
+            return
+        self.shown = (available, columns)
+        self.empty.setVisible(not available)
+        for label, grid, actions in self.groups:
+            while grid.count():
+                grid.takeAt(0)
+            visible = [action for action in actions if action in available]
+            label.setVisible(bool(visible))
+            for action in actions:
+                self.buttons[action].setVisible(action in visible)
+            for index, action in enumerate(visible):
+                grid.addWidget(self.buttons[action], index // columns, index % columns)
+            for column in range(3):
+                grid.setColumnStretch(column, 1 if column < columns else 0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.shown is not None:
+            self.arrange(self.shown[0])
+
+
 class FileList(ReorderList):
     files_dropped = Signal(list)
 
@@ -171,202 +273,6 @@ class FileList(ReorderList):
             event.acceptProposedAction()
         else:
             super().dropEvent(event)
-
-
-class DropActionButton(QPushButton):
-    dropped = Signal(str, list)
-
-    def __init__(self, title, action, parent=None):
-        super().__init__(title, parent)
-        self.action = action
-        self.setAcceptDrops(True)
-        self.clicked.connect(lambda: self.dropped.emit(self.action, []))
-
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-            self.setProperty("dropHover", True)
-            self.style().unpolish(self)
-            self.style().polish(self)
-
-    def dragLeaveEvent(self, event):
-        self.setProperty("dropHover", False)
-        self.style().unpolish(self)
-        self.style().polish(self)
-        event.accept()
-
-    def dropEvent(self, event):
-        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-        self.setProperty("dropHover", False)
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.dropped.emit(self.action, paths)
-        event.acceptProposedAction()
-
-
-ACTION_LABELS = {"BACKGROUND": "AI 배경제거", "HALF": "50% 축소", "PDFDOCX": "DOCX", "PDFTXT": "TXT", "PDFSPLIT": "페이지 분할",
-                 "VIDGIF": "움짤 GIF", "FRAME": "첫 프레임", "HD720": "720p", "HD1080": "1080p", "VIDCOMPRESS": "영상 압축", "MUTE": "무음",
-                 "PDF": "PDF 만들기", "PDFIMAGE": "PDF → 이미지", "PDFEDIT": "페이지 편집", "MERGE": "PDF 병합", "COMPRESS": "PDF 압축", "PDFSIGN": "서명 삽입",
-                 "MD": "Markdown", "DOCPDF": "문서 → PDF", "DOCX": "한글 → Word", "HWP": "Word → 한글", "XLSX": "Excel",
-                 "CROP": "자르기", "DPI": "DPI 변경", "RESIZE": "크기 조절", "IMGCOMPRESS": "이미지 압축", "OCR": "OCR", "IMGMERGE": "이미지 병합", "SIGNATURE": "서명 추출"}
-ACTION_DESCRIPTIONS = {"BACKGROUND": "AI 피사체 분리\n투명 PNG", "HALF": "가로·세로\n50% 축소", "PDFDOCX": "편집 가능한 Word\n텍스트·표 추출", "PDFTXT": "텍스트 추출\n스캔 OCR", "PDFSPLIT": "페이지마다\nPDF 저장", "VIDGIF": "애니메이션 GIF", "FRAME": "첫 프레임\nPNG 저장", "HD720": "720p 이하\nMP4 영상", "HD1080": "1080p 이하\nMP4 영상", "VIDCOMPRESS": "영상 용량 줄이기", "MUTE": "음성 제거\nMP4", "MP3": "MP3 오디오", "WAV": "WAV 오디오"}
-
-
-def available_actions(paths):
-    extensions = [Path(path).suffix.lower() for path in paths]
-    count = len(extensions)
-    if not count:
-        return set()
-    enabled = set()
-    if all(ext in core.IMAGE_EXTS for ext in extensions):
-        enabled |= set(core.IMAGE_FORMATS) | {"PDF", "DPI", "RESIZE", "IMGCOMPRESS", "OCR", "HALF", "BACKGROUND"}
-        enabled |= {"CROP", "SIGNATURE"} if count == 1 else {"IMGMERGE"}
-    if all(ext == ".pdf" for ext in extensions):
-        enabled |= {"COMPRESS", "PDFIMAGE", "MD", "PDFDOCX", "PDFTXT", "PDFSPLIT"}
-        enabled |= {"PDFEDIT", "PDFSIGN"} if count == 1 else {"MERGE"}
-    if count == 2 and extensions.count(".pdf") == 1 and any(ext in core.IMAGE_EXTS for ext in extensions):
-        enabled.add("PDFSIGN")
-    if all(ext in advanced.VIDEO_EXTS for ext in extensions):
-        enabled |= advanced.VIDEO_ACTIONS
-    elif all(ext in advanced.VIDEO_EXTS | advanced.AUDIO_EXTS for ext in extensions):
-        enabled |= advanced.AUDIO_ACTIONS
-    if all(ext in core.MD_EXTS for ext in extensions):
-        enabled.add("MD")
-    if all(ext in core.DOCUMENT_EXTS for ext in extensions):
-        enabled.add("DOCPDF")
-    if all(ext in core.HWP_EXTS for ext in extensions):
-        enabled.add("DOCX")
-    if all(ext in {".doc", ".docx", ".docm"} for ext in extensions):
-        enabled.add("HWP")
-    if all(ext in {".csv", ".tsv"} for ext in extensions):
-        enabled.add("XLSX")
-    return enabled
-
-
-class QuickDropPalette(QWidget):
-    dropped = Signal(str, list)
-
-    def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAcceptDrops(True)
-        self.setFixedSize(450, 450)
-        self.paths = []
-        self.actions = []
-        self.hover = -1
-        self.thumbnail = QPixmap()
-        self.timeout = QTimer(self)
-        self.timeout.setSingleShot(True)
-        self.timeout.timeout.connect(self.hide)
-
-    def open_near_cursor(self):
-        self.paths, self.actions, self.hover = [], [], -1
-        self.thumbnail = QPixmap()
-        self.update()
-        cursor = QCursor.pos()
-        screen = QApplication.screenAt(cursor)
-        if screen:
-            area = screen.availableGeometry()
-            x = max(area.left(), min(cursor.x() - self.width() // 2, area.right() - self.width() + 1))
-            y = max(area.top(), min(cursor.y() - self.height() // 2, area.bottom() - self.height() + 1))
-            self.move(x, y)
-        self.show()
-        self.raise_()
-        self.timeout.start(20000)
-
-    def configure(self, filenames):
-        self.paths = [path for path in filenames if Path(path).is_file()]
-        self.thumbnail = QPixmap()
-        enabled = available_actions(self.paths)
-        order = ["PNG", "JPG", "WEBP", "HEIC", "TIFF", "BMP", "GIF", "PDF", "HALF", "BACKGROUND", "RESIZE", "CROP", "DPI", "IMGCOMPRESS", "OCR", "SIGNATURE", "IMGMERGE",
-                 "PDFDOCX", "PDFTXT", "PDFSPLIT", "PDFIMAGE", "PDFEDIT", "PDFSIGN", "MERGE", "COMPRESS", "MD", "DOCPDF", "DOCX", "HWP", "XLSX", "MP4", "MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "HD720", "HD1080", "VIDCOMPRESS", "MUTE"]
-        self.actions = [action for action in order if action in enabled]
-        if len(self.paths) == 1:
-            ext = Path(self.paths[0]).suffix.lower()
-            own = core.original_format(Path(self.paths[0])) if ext in core.IMAGE_EXTS else ext[1:].upper()
-            self.actions = [action for action in self.actions if action != own]
-            if ext in core.IMAGE_EXTS or ext == ".pdf":
-                try:
-                    source = Path(self.paths[0])
-                    image = core.pdf_render(source, 1, 48, max_size=160) if ext == ".pdf" else core.load_image(source)
-                    image.thumbnail((68, 58))
-                    self.thumbnail = image_pixmap(image)
-                except Exception:
-                    pass
-        self.hover = -1
-        self.update()
-
-    def selection(self, position):
-        x, y = position.x() - 225, position.y() - 225
-        if not self.actions or not 76 <= math.hypot(x, y) <= 222:
-            return -1
-        angle = (math.degrees(math.atan2(y, x)) + 90) % 360
-        return round(angle / (360 / len(self.actions))) % len(self.actions)
-
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            self.configure([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
-            event.acceptProposedAction()
-
-    def dragMoveEvent(self, event):
-        self.hover = self.selection(event.position())
-        self.update()
-        event.setDropAction(Qt.DropAction.CopyAction)
-        event.accept()
-
-    def dragLeaveEvent(self, event):
-        self.hover = -1
-        self.update()
-        event.accept()
-
-    def dropEvent(self, event):
-        index = self.selection(event.position())
-        self.hide()
-        if index >= 0:
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-            self.dropped.emit(self.actions[index], self.paths)
-        else:
-            event.ignore()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(225, 225)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#22252b"))
-        painter.drawEllipse(QRectF(-75, -75, 150, 150))
-        count = len(self.actions)
-        for index, action in enumerate(self.actions):
-            step = 360 / count
-            midpoint = 90 - index * step
-            gap = min(2.5, step * .10)
-            start, span = midpoint - step / 2 + gap, step - gap * 2
-            path = QPainterPath(); path.arcMoveTo(QRectF(-209, -209, 418, 418), start)
-            path.arcTo(QRectF(-209, -209, 418, 418), start, span)
-            path.arcTo(QRectF(-80, -80, 160, 160), start + span, -span)
-            path.closeSubpath()
-            painter.setBrush(QColor("#ed8b31" if index == self.hover else "#34383e"))
-            painter.drawPath(path)
-            theta = math.radians(midpoint)
-            painter.setPen(QColor("white"))
-            painter.setFont(QFont("Helvetica Neue", 11 if count > 12 else 13, QFont.Weight.DemiBold))
-            painter.drawText(QRectF(151 * math.cos(theta) - 48, -151 * math.sin(theta) - 19, 96, 38), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, ACTION_LABELS.get(action, action))
-            painter.setPen(Qt.PenStyle.NoPen)
-        painter.setPen(QColor("white"))
-        painter.setFont(QFont("Helvetica Neue", 12))
-        if self.hover >= 0:
-            action = self.actions[self.hover]
-            desc = ACTION_DESCRIPTIONS.get(action, ACTION_LABELS.get(action, action))
-        elif self.paths:
-            desc = f"{len(self.paths)}개 파일\n가운데 놓으면 취소" if len(self.paths) > 1 else Path(self.paths[0]).name[:21] + "\n가운데 놓으면 취소"
-        else:
-            desc = "Fanak\n파일을 끌어오세요"
-        has_thumb = self.hover < 0 and not self.thumbnail.isNull()
-        if has_thumb:
-            painter.drawPixmap(-self.thumbnail.width() // 2, -57, self.thumbnail)
-        painter.drawText(QRectF(-68, 6 if has_thumb else -48, 136, 56 if has_thumb else 96), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, desc)
 
 
 class Canvas(QWidget):
@@ -615,7 +521,7 @@ class PdfMergeDialog(OptionsDialog):
 
 class PdfEditDialog(OptionsDialog):
     def __init__(self, parent, source):
-        super().__init__(parent, "PDF 페이지 편집", "드래그로 순서를 바꾸고, 여러 페이지를 선택하여 회전·삭제·추출할 수 있습니다.")
+        super().__init__(parent, "PDF 페이지 편집", "드래그로 순서를 바꾸고, 여러 페이지를 선택하여 회전·삭제·추출할 수 있습니다.\n단축키: Delete 삭제, ⌘←/→ 회전, ⌥↑/↓ 이동")
         self.source = source
         self.count = core.pdf_page_count(source)
         self.list = ReorderList()
@@ -626,11 +532,57 @@ class PdfEditDialog(OptionsDialog):
         controls.addWidget(button("↷ 90°", lambda: self.rotate(90)))
         controls.addWidget(button("초기화", self.reset))
         self.layout.addLayout(controls)
+        ranges = QHBoxLayout()
+        self.range = QLineEdit()
+        self.range.setPlaceholderText("원본 쪽 번호. 예: 1-5, 8")
+        self.range.returnPressed.connect(self.select_range)
+        ranges.addWidget(QLabel("쪽 범위"))
+        ranges.addWidget(self.range, 1)
+        select = button("선택", self.select_range)
+        ranges.addWidget(select)
+        self.layout.addLayout(ranges)
+        self.message = note("")
+        self.layout.addWidget(self.message)
+        self.list.installEventFilter(self)
         self.extract = False
         self.buttons.addButton("선택 페이지 추출", QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(self.extract_pages)
         self.finish()
+        # Enter in the range field selects the pages and must not press Save.
+        for item in self.findChildren(QPushButton):
+            item.setAutoDefault(False)
         self.reset()
-        self.resize(650, 520)
+        self.resize(650, 560)
+
+    def eventFilter(self, watched, event):
+        if watched is self.list and event.type() == QEvent.Type.KeyPress:
+            # Qt calls the Command key Control on a Mac, and arrow keys also carry the keypad flag there.
+            modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+            action = {
+                (Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier): self.list.delete_selected,
+                (Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier): self.list.delete_selected,
+                (Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier): lambda: self.rotate(-90),
+                (Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier): lambda: self.rotate(90),
+                (Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier): lambda: self.list.shift(-1),
+                (Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier): lambda: self.list.shift(1),
+            }.get((Qt.Key(event.key()), modifiers))
+            if action:
+                action()
+                return True
+        return super().eventFilter(watched, event)
+
+    def select_range(self):
+        # The numbers of the source PDF, which stay put while pages are moved or removed.
+        wanted = core.parse_range(self.range.text(), self.count)
+        if wanted is None:
+            self.message.setText(f"쪽 범위를 1-5, 8처럼 입력하세요. (1~{self.count}쪽)")
+            return
+        self.list.clearSelection()
+        rows = [row for row in range(self.list.count()) if self.list.item(row).data(Qt.ItemDataRole.UserRole)[0] in wanted]
+        for row in rows:
+            self.list.item(row).setSelected(True)
+        if rows:
+            self.list.scrollToItem(self.list.item(rows[0]))
+        self.message.setText(f"{len(rows)}쪽을 선택했습니다.")
 
     def reset(self):
         self.list.clear()
@@ -680,6 +632,163 @@ class PdfEditDialog(OptionsDialog):
 
     def pages(self):
         return [self.list.item(row).data(Qt.ItemDataRole.UserRole) for row in range(self.list.count()) if not self.extract or self.list.item(row).isSelected()]
+
+
+class ImagePdfDialog(OptionsDialog):
+    A4_MARGIN_MM = 15
+
+    def __init__(self, parent, paths):
+        super().__init__(parent, "이미지를 PDF로", "위에서부터 한 장이 한 쪽이 됩니다. 드래그하거나 버튼으로 순서를 바꾸세요.")
+        self.list = ReorderList()
+        for path in sorted(paths, key=lambda path: core.natural_key(path.name)):
+            self.list.append(path.name, str(path))
+        self.layout.addWidget(self.list, 1)
+        self.layout.addLayout(order_controls(self.list))
+        self.paper = combo([("이미지 크기 그대로", None), ("A4에 맞춤", 0), (f"A4, 여백 {self.A4_MARGIN_MM} mm", self.A4_MARGIN_MM)])
+        paper = QFormLayout()
+        paper.addRow("용지", self.paper)
+        self.layout.addLayout(paper)
+        self.finish()
+        self.resize(480, 420)
+
+
+class FigureDialog(OptionsDialog):
+    def __init__(self, parent, paths, dpi):
+        super().__init__(parent, "논문 그림 내보내기", "인쇄될 폭과 DPI에 맞춰 저장합니다. 단 폭은 저널마다 다르므로 투고 규정의 값을 넣으세요.")
+        self.paths = paths
+        self.sizes = {}
+        self.width_mm = QComboBox()
+        self.width_mm.setEditable(True)
+        self.width_mm.addItems(["85", "120", "174"])
+        self.width_mm.setCurrentText("174")
+        self.dpi = spin(1, 2400, max(300, dpi))
+        self.format = combo([("TIFF", "TIFF"), ("PNG", "PNG")])
+        self.trim = QCheckBox("바깥 흰 여백 잘라내기")
+        self.trim.setChecked(True)
+        self.gray = QCheckBox("회색조로 저장")
+        for title, field in (("인쇄 폭 (mm)", self.width_mm), ("DPI", self.dpi), ("저장 형식", self.format), ("", self.trim), ("", self.gray)):
+            self.form.addRow(title, field)
+        self.report = note("")
+        self.report.setTextFormat(Qt.TextFormat.PlainText)
+        self.report.setAlignment(Qt.AlignmentFlag.AlignTop)
+        scroll = QScrollArea()
+        scroll.setObjectName("card")
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.report)
+        self.layout.addWidget(scroll, 1)
+        self.finish()
+        self.resize(480, 430)
+        self.width_mm.currentTextChanged.connect(self.refresh)
+        self.dpi.valueChanged.connect(self.refresh)
+        self.trim.toggled.connect(self.refresh)
+        self.refresh()
+        QTimer.singleShot(0, lambda: self.inspect(0))
+
+    def inspect(self, index):
+        if index >= len(self.paths) or not self.isVisible():
+            return
+        path = self.paths[index]
+        if path.suffix.lower() != ".pdf":
+            try:
+                self.sizes[path] = figure.inspect(path)
+            except Exception as exc:
+                self.sizes[path] = str(exc)
+            self.refresh()
+        QTimer.singleShot(0, lambda: self.inspect(index + 1))
+
+    def options(self):
+        try:
+            width = float(self.width_mm.currentText().strip())
+        except ValueError:
+            return None
+        if not figure.MIN_WIDTH_MM <= width <= figure.MAX_WIDTH_MM:
+            return None
+        return figure.FigureOptions(width, self.dpi.value(), self.format.currentData(), self.gray.isChecked(), self.trim.isChecked())
+
+    def refresh(self, *_args):
+        options = self.options()
+        self.can_save(options is not None)
+        if options is None:
+            self.report.setText(f"인쇄 폭은 {figure.MIN_WIDTH_MM}~{figure.MAX_WIDTH_MM} mm로 입력하세요.")
+            return
+        lines = []
+        for path in self.paths:
+            name = f"{path.name}\n" if len(self.paths) > 1 else ""
+            if path.suffix.lower() == ".pdf":
+                lines.append(f"{name}쪽마다 {options.dpi} DPI로 새로 그립니다. PDF 안에 든 사진은 원래 해상도를 넘지 못합니다.")
+                continue
+            size = self.sizes.get(path)
+            if size is None:
+                lines.append(f"{name}그림 크기를 확인하는 중…")
+            elif isinstance(size, str):
+                lines.append(name + size)
+            else:
+                width, height = size[options.trim]
+                actual = round(figure.effective_dpi(width, options.width_mm))
+                text = f"{name}인쇄 {figure.width_text(options.width_mm)} × {figure.width_text(options.width_mm * height / width)} mm  ·  "
+                if actual >= options.dpi:
+                    lines.append(f"{text}{options.dpi} DPI 충족")
+                else:
+                    lines.append(f"{text}픽셀이 모자라 {actual} DPI로 저장합니다. {options.dpi} DPI가 되려면 폭을 {int(width * 25.4 / options.dpi)} mm 이하로 줄이거나, "
+                                 f"그림을 가로 {figure.target_pixels(options.width_mm, options.dpi):,}픽셀 이상으로 다시 만드세요.")
+        self.report.setText("\n\n".join(lines))
+
+
+class PasswordDialog(OptionsDialog):
+    def __init__(self, parent, paths):
+        super().__init__(parent, "PDF 암호", paths[0].name if len(paths) == 1 else f"{len(paths)}개의 PDF 파일")
+        self.remove, self.protect = QRadioButton("암호 해제"), QRadioButton("암호 설정")
+        row = QHBoxLayout()
+        row.addWidget(self.remove)
+        row.addWidget(self.protect)
+        row.addStretch()
+        self.form.addRow("", row)
+        self.password, self.again = QLineEdit(), QLineEdit()
+        for field in (self.password, self.again):
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+            field.textChanged.connect(self.refresh)
+        self.form.addRow("암호", self.password)
+        self.form.addRow("암호 확인", self.again)
+        self.hint = note("")
+        self.layout.addWidget(self.hint)
+        self.finish()
+        # Offers what this file needs; the choice stays open.
+        (self.remove if any(core.pdf_encrypted(path) for path in paths) else self.protect).setChecked(True)
+        self.protect.toggled.connect(self.refresh)
+        self.refresh()
+        self.password.setFocus()
+
+    def refresh(self, *_args):
+        protect = self.protect.isChecked()
+        self.form.setRowVisible(self.again, protect)
+        same = not protect or self.password.text() == self.again.text()
+        self.can_save(bool(self.password.text()) and same)
+        self.hint.setText("두 암호가 다릅니다." if not same and self.again.text() else
+                          "암호를 넣어야 열리는 사본을 만듭니다(AES-256). 암호를 잊으면 되살릴 수 없으며, 원본은 암호 없이 그대로 남습니다." if protect else
+                          "이 PDF의 암호를 알고 있을 때 암호 없는 사본을 만듭니다. 원본은 그대로 둡니다.")
+
+
+class ImageToolsDialog(QDialog):
+    """The step between the radial menu's single image-tools item and the tool itself."""
+    def __init__(self, parent, actions):
+        super().__init__(parent)
+        self.setWindowTitle("이미지 도구")
+        self.setMinimumWidth(420)
+        self.action = None
+        layout = QVBoxLayout(self)
+        layout.addWidget(note("원하는 도구를 고르세요."))
+        grid = QGridLayout()
+        layout.addLayout(grid)
+        for index, action in enumerate(actions):
+            grid.addWidget(ActionButton(action, self.choose), index // 2, index % 2)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(button("취소", self.reject))
+        layout.addLayout(row)
+
+    def choose(self, action):
+        self.action = action
+        self.accept()
 
 
 class SignatureDialog(OptionsDialog):
@@ -901,6 +1010,7 @@ class PdfSignDialog(OptionsDialog):
 
 class JobSignals(QObject):
     started = Signal(int, int, str)
+    page = Signal(int, int)
     finished = Signal(list, list, bool)
 
 
@@ -910,6 +1020,7 @@ class Job(QRunnable):
         self.operations = operations
         self.signals = JobSignals()
         self.cancelled = threading.Event()
+        self.failed = []
 
     @Slot()
     def run(self):
@@ -921,8 +1032,11 @@ class Job(QRunnable):
             try:
                 output = operation()
                 results.extend(output if isinstance(output, list) else [output])
+            except core.Cancelled:
+                break
             except Exception as exc:
                 errors.append(f"{name} — {exc}")
+                self.failed.append((name, operation))
         self.signals.finished.emit([str(path) for path in results], errors, self.cancelled.is_set())
 
 
@@ -1103,9 +1217,9 @@ class ProgressRing(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#cbd9e6"), 3))
+        painter.setPen(QPen(QColor("#D5DDE7"), 3))
         painter.drawEllipse(QRectF(4, 4, 20, 20))
-        pen = QPen(QColor("#ed8b31"), 3)
+        pen = QPen(QColor(ACCENT), 3)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawArc(QRectF(4, 4, 20, 20), self.angle * 16, 110 * 16)
@@ -1364,8 +1478,8 @@ class FanakWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Fanak · {core.APP_VERSION}")
-        self.resize(870, 650)
-        self.setMinimumSize(680, 530)
+        self.resize(960, 680)
+        self.setMinimumSize(720, 530)
         self.setWindowIcon(QIcon(str(core.resource("Fanak.png"))))
         self.settings = read_settings()
         self.job = None
@@ -1375,6 +1489,9 @@ class FanakWindow(QMainWindow):
         self.update_timer.setInterval(5000)
         self.update_timer.timeout.connect(self.automatic_update)
         self.outputs = []
+        self.failed = []
+        self.job_notes = []
+        self.job_text = ""
         self.tray = None
         self.hotkey_monitor = None
         self.palette = QuickDropPalette()
@@ -1422,7 +1539,7 @@ class FanakWindow(QMainWindow):
         self.file_count.setObjectName("section")
         files_header.addWidget(self.file_count)
         files_header.addStretch()
-        files_header.addWidget(button("파일 선택", self.choose_files))
+        files_header.addWidget(button("파일 선택…", self.choose_files))
         left.addLayout(files_header)
         self.files = FileList()
         self.files.setObjectName("fileList")
@@ -1432,34 +1549,18 @@ class FanakWindow(QMainWindow):
         controls.addWidget(button("전체 비우기", self.files.clear))
         left.addLayout(controls)
         splitter.addWidget(files_panel)
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(8, 0, 0, 0)
-        self.action_buttons = {}
-        groups = [
-            ("이미지", [("PNG", "PNG"), ("JPG", "JPG"), ("TIFF", "TIFF"), ("BMP", "BMP"), ("GIF", "GIF"), ("WEBP", "WebP"), ("HEIC", "HEIC"), ("HALF", "50% 축소"), ("BACKGROUND", "AI 배경 제거"), ("CROP", "자르기"), ("DPI", "DPI 변경"), ("RESIZE", "크기 조절"), ("IMGCOMPRESS", "이미지 압축"), ("OCR", "OCR"), ("IMGMERGE", "이미지 병합"), ("SIGNATURE", "서명 추출")]),
-            ("PDF", [("PDF", "PDF 만들기"), ("MERGE", "PDF 병합"), ("PDFEDIT", "페이지 편집"), ("COMPRESS", "PDF 압축"), ("PDFSIGN", "서명 삽입"), ("PDFIMAGE", "PDF → 이미지"), ("PDFDOCX", "PDF → Word"), ("PDFTXT", "PDF → TXT"), ("PDFSPLIT", "페이지 분할")]),
-            ("동영상 · 오디오", [(action, ACTION_LABELS.get(action, action)) for action in ("MP4", "MOV", "WEBM", "MP3", "WAV", "VIDGIF", "FRAME", "HD720", "HD1080", "VIDCOMPRESS", "MUTE")]),
-            ("문서", [("MD", "Markdown"), ("DOCPDF", "문서 → PDF"), ("DOCX", "한글 → Word"), ("HWP", "Word → 한글"), ("XLSX", "표 → Excel")]),
-        ]
-        for title, actions in groups:
-            card = QGroupBox(title)
-            grid = QGridLayout(card)
-            for index, (code, title) in enumerate(actions):
-                action_button = button(title, lambda _checked=False, code=code: self.select_action(code))
-                action_button.setMinimumHeight(38)
-                self.action_buttons[code] = action_button
-                grid.addWidget(action_button, index // 3, index % 3)
-            right_layout.addWidget(card)
-        right_layout.addStretch()
+        self.panel = ActionPanel(self.select_action)
+        self.action_buttons = self.panel.buttons
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
-        scroll.setWidget(right)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self.panel)
         splitter.addWidget(scroll)
-        splitter.setSizes([325, 520])
+        splitter.setChildrenCollapsible(False)
+        splitter.setSizes([310, 600])
         layout.addWidget(splitter, 1)
-        self.status = note("파일을 선택하면 사용할 수 있는 기능이 활성화됩니다.")
+        self.status = note("")
         layout.addWidget(self.status)
         footer = QHBoxLayout()
         self.progress = QProgressBar()
@@ -1467,7 +1568,10 @@ class FanakWindow(QMainWindow):
         self.progress_ring = ProgressRing()
         self.cancel = button("취소", self.cancel_job)
         self.cancel.setVisible(False)
-        self.open_output = button("결과 열기", self.show_output)
+        self.retry = button("실패한 파일 다시 시도", self.retry_failed)
+        self.retry.setVisible(False)
+        self.open_output = button("파일 열기", self.show_output)
+        self.open_output.setObjectName("primary")
         self.open_folder = button("폴더 열기", self.show_folder)
         self.open_output.setEnabled(False)
         self.open_folder.setEnabled(False)
@@ -1475,6 +1579,7 @@ class FanakWindow(QMainWindow):
         footer.addWidget(self.progress, 1)
         footer.addStretch()
         footer.addWidget(self.cancel)
+        footer.addWidget(self.retry)
         footer.addWidget(self.open_output)
         footer.addWidget(self.open_folder)
         layout.addLayout(footer)
@@ -1486,7 +1591,7 @@ class FanakWindow(QMainWindow):
 
     def build_menu(self):
         file_menu = self.menuBar().addMenu("파일")
-        file_menu.addAction("파일 선택", self.choose_files, QKeySequence.StandardKey.Open)
+        file_menu.addAction("파일 선택하여 변환…", self.choose_files, QKeySequence.StandardKey.Open)
         file_menu.addAction("서명 보관함", lambda: SignatureLibraryDialog(self).exec())
         file_menu.addAction("업데이트 확인", lambda: self.check_updates(True))
         settings = file_menu.addAction("설정", self.open_settings)
@@ -1495,15 +1600,15 @@ class FanakWindow(QMainWindow):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(self.windowIcon(), self)
             self.tray.setToolTip("Fanak")
-            menu = QMenu()
-            menu.addAction("Fanak 열기", self.show_at_cursor)
-            menu.addAction("파일 선택", self.choose_files)
-            menu.addAction("서명 보관함", lambda: SignatureLibraryDialog(self).exec())
-            menu.addAction("설정", self.open_settings)
-            menu.addAction("업데이트 확인", lambda: self.check_updates(True))
-            menu.addSeparator()
-            menu.addAction("종료", QApplication.instance().quit)
-            self.tray.setContextMenu(menu)
+            tray_menu = QMenu()
+            tray_menu.addAction("Fanak 열기", self.show_at_cursor)
+            tray_menu.addAction("파일 선택하여 변환…", self.choose_files)
+            tray_menu.addAction("서명 보관함", lambda: SignatureLibraryDialog(self).exec())
+            tray_menu.addAction("설정", self.open_settings)
+            tray_menu.addAction("업데이트 확인", lambda: self.check_updates(True))
+            tray_menu.addSeparator()
+            tray_menu.addAction("종료", QApplication.instance().quit)
+            self.tray.setContextMenu(tray_menu)
             self.tray.activated.connect(lambda reason: self.show_at_cursor() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
             self.tray.show()
 
@@ -1599,8 +1704,10 @@ class FanakWindow(QMainWindow):
             self.files.clear()
             self.add_files(filenames)
         self.show_at_cursor()
-        if action == "PDF" and self.action_buttons["DOCPDF"].isEnabled():
-            action = "DOCPDF"
+        if action == "IMGTOOLS" and self.job is None:
+            dialog = ImageToolsDialog(self, [tool for tool in menu.IMAGE_TOOLS if self.action_buttons[tool].isEnabled()])
+            action = dialog.action if dialog.exec() else None
+        # "MORE" only opens this window, which lists every action.
         if action in self.action_buttons and self.action_buttons[action].isEnabled():
             self.select_action(action)
 
@@ -1640,8 +1747,7 @@ class FanakWindow(QMainWindow):
         count = len(paths)
         enabled = available_actions(paths)
         self.file_count.setText(f"선택 파일 {count}개")
-        for action, widget in self.action_buttons.items():
-            widget.setEnabled(action in enabled and self.job is None)
+        self.panel.show_actions(enabled, self.job is None, bool(paths) and all(path.suffix.lower() == ".pdf" for path in paths))
 
     def select_action(self, action):
         guarded(self, lambda: self._select_action(action))
@@ -1666,10 +1772,38 @@ class FanakWindow(QMainWindow):
                 self.batch(paths, lambda path: advanced.run(path, selected))
         elif action in advanced.ADVANCED_ACTIONS:
             self.batch(paths, lambda path: advanced.run(path, action))
+        elif action in core.IMAGE_FORMATS and paths[0].suffix.lower() == ".pdf":
+            resolution = self.settings["dpi"]
+            self.batch(paths, lambda path: core.pdf_to_images(path, action, resolution))
         elif action in core.IMAGE_FORMATS:
             self.batch(paths, lambda path: core.image_convert(path, action))
-        elif action == "PDF":
+        elif action == "PDF" and len(paths) == 1:
             self.start_job([(paths[0].name, lambda: core.images_to_pdf(paths))])
+        elif action == "PDF":
+            dialog = ImagePdfDialog(self, paths)
+            if dialog.exec():
+                order, margin = [Path(value) for value in dialog.list.values()], dialog.paper.currentData()
+                self.start_job([(order[0].name, lambda: core.images_to_pdf(order, margin))])
+        elif action == "FIGURE":
+            dialog = FigureDialog(self, paths, self.settings["dpi"])
+            if dialog.exec():
+                options = dialog.options()
+                self.batch(paths, lambda path: figure.export(path, options, self.job_cancelled))
+                self.job_notes = options.low_resolution
+        elif action == "PDFPASSWORD":
+            dialog = PasswordDialog(self, paths)
+            if dialog.exec():
+                password, protect = dialog.password.text(), dialog.protect.isChecked()
+                self.batch(paths, lambda path: core.pdf_password(path, password, protect))
+        elif action == "PDFOCR":
+            dialog = OptionsDialog(self, "검색 가능한 PDF", "스캔한 쪽의 글자를 읽어 보이지 않게 겹쳐 넣습니다. 보이는 모습은 그대로이고, 검색·선택·복사를 할 수 있게 됩니다. 이미 글자가 있는 쪽은 건드리지 않습니다.")
+            language = combo([("자동 (한국어·영어)", "")] + [(tag, tag) for tag in core.ocr_languages()])
+            dialog.form.addRow("문서의 언어", language)
+            dialog.layout.addWidget(note("모든 처리는 이 Mac에서 진행됩니다. 잘못 읽은 글자가 있을 수 있습니다."))
+            dialog.finish()
+            if dialog.exec():
+                tag = language.currentData()
+                self.batch(paths, lambda path: searchable.create(path, tag, self.job_page, self.job_cancelled))
         elif action == "RESIZE":
             image = core.load_image(paths[0])
             dialog = OptionsDialog(self, "이미지 크기 조절", f"첫 이미지 {image.width} × {image.height} px. 비율 유지 시 각 이미지가 입력한 크기 안에 맞춰집니다.")
@@ -1799,8 +1933,26 @@ class FanakWindow(QMainWindow):
     def batch(self, paths, operation):
         self.start_job([(path.name, lambda path=path: operation(path)) for path in paths])
 
+    # Called from the conversion thread. The job stays in place until its finished signal is handled.
+    def job_cancelled(self):
+        return self.job.cancelled.is_set()
+
+    def job_page(self, page, count):
+        self.job.signals.page.emit(page, count)
+
+    def retry_failed(self):
+        if self.failed and self.job is None:
+            notes = self.job_notes
+            notes.clear()
+            self.start_job(self.failed)
+            self.job_notes = notes
+
     def start_job(self, operations):
         self.job = Job(operations)
+        self.failed = []
+        self.job_notes = []
+        self.retry.setVisible(False)
+        self.job.signals.page.connect(self.job_paged)
         self.job.signals.started.connect(self.job_started)
         self.job.signals.finished.connect(self.job_finished)
         self.progress.setVisible(True)
@@ -1815,22 +1967,35 @@ class FanakWindow(QMainWindow):
         self.progress.setRange(0, count if count > 1 else 0)
         if count > 1:
             self.progress.setValue(index - 1)
-        self.status.setText(f"처리 중 ({index}/{count}) · {name}")
+        self.job_text = f"처리 중 ({index}/{count}) · {name}"
+        self.status.setText(self.job_text)
+
+    def job_paged(self, page, count):
+        if self.job is None or self.job.cancelled.is_set():
+            return
+        if len(self.job.operations) == 1:
+            self.progress.setRange(0, count)
+            self.progress.setValue(page - 1)
+        self.status.setText(f"{self.job_text} · {page} / {count}쪽")
 
     def cancel_job(self):
         if self.job:
             self.job.cancelled.set()
-            self.status.setText("현재 파일을 저장한 뒤 작업을 중단합니다.")
+            self.status.setText("진행 중인 작업을 멈추는 중입니다.")
 
     def job_finished(self, outputs, errors, cancelled):
+        self.failed = self.job.failed if self.job else []
         self.job = None
         self.outputs = outputs
+        self.retry.setVisible(bool(self.failed))
         self.progress.setVisible(False)
         self.progress_ring.running(False)
         self.cancel.setVisible(False)
         self.open_output.setEnabled(bool(outputs))
         self.open_folder.setEnabled(bool(outputs))
         summary = f"{'중단' if cancelled else '완료'} · 결과 {len(outputs)}개" + (f" · 실패 {len(errors)}개" if errors else "")
+        if self.job_notes:
+            summary += " · 픽셀이 모자란 그림: " + ", ".join(self.job_notes)
         self.status.setText(summary)
         if errors:
             error(self, "\n".join(errors))
@@ -1912,28 +2077,39 @@ class FanakApplication(QApplication):
 
 
 STYLE = """
-QMainWindow, QDialog { background: #f8f9fb; }
-QLabel { color: #243144; }
-QLabel#title { font-size: 26px; font-weight: 650; }
+QMainWindow, QDialog, QMessageBox { background: white; }
+QLabel { color: #1B2636; }
+QLabel#title { font-size: 24px; font-weight: 650; }
 QLabel#section { font-size: 14px; font-weight: 600; }
-QLabel#note { color: #526175; line-height: 1.35; }
-QGroupBox { border: 1px solid #d8dfe8; border-radius: 10px; margin-top: 12px; padding: 15px 10px 10px; font-weight: 600; color: #364354; background: white; }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; }
-QPushButton { color: #243144; border: 1px solid #cfd8e4; background: white; padding: 6px 10px; border-radius: 6px; }
-QPushButton:hover { background: #eaf2ff; border-color: #91b7f0; }
-QPushButton:pressed { background: #d5e6fc; }
-QPushButton:disabled { color: #a7afb9; border-color: #e1e6eb; background: #f1f3f6; }
-QListWidget, QTextEdit { background: white; border: 1px solid #d8dfe8; border-radius: 8px; color: #243144; }
-QListWidget::item { padding: 7px; border-bottom: 1px solid #eef1f5; }
-QListWidget::item:selected { background: #dceaff; color: #163965; }
+QLabel#note { color: #59687A; }
+QPushButton { color: #1B2636; border: 1px solid #D5DDE7; background: white; padding: 6px 12px; border-radius: 8px; }
+QPushButton:hover { background: #EDF2F8; }
+QPushButton:pressed { background: #DDE7F2; }
+QPushButton:focus { border-color: #1F4E79; }
+QPushButton:disabled { color: #9AA6B4; background: #F3F6FA; }
+QPushButton#primary { color: white; background: #1F4E79; border-color: #1F4E79; font-weight: 600; }
+QPushButton#primary:hover, QPushButton#primary:pressed { background: #163A5B; }
+QPushButton#primary:disabled { color: #F3F6FA; background: #A9B8C8; border-color: #A9B8C8; }
+QListWidget, QTextEdit { background: white; border: 1px solid #D5DDE7; border-radius: 8px; color: #1B2636; }
+QListWidget::item { padding: 7px; border-bottom: 1px solid #EDF2F8; }
+QListWidget::item:selected { background: #DDE7F2; color: #163A5B; }
+QScrollArea { background: transparent; }
+QScrollArea > QWidget > QWidget { background: transparent; }
+QScrollArea#card { background: #F3F6FA; border: none; border-radius: 10px; }
+QScrollArea#card QLabel { padding: 12px; color: #1B2636; }
+QSplitter::handle { background: transparent; }
+QProgressBar { border: none; border-radius: 3px; background: #D5DDE7; max-height: 6px; min-height: 6px; color: transparent; }
+QProgressBar::chunk { background: #1F4E79; border-radius: 3px; }
 QSpinBox, QComboBox, QLineEdit { min-height: 24px; }
-QCheckBox { color: #243144; }
+QCheckBox, QRadioButton { color: #1B2636; }
 """
 
 
 def run_gui(paths=None, smoke=False):
     app = FanakApplication(sys.argv[:1])
     app.setApplicationName("Fanak")
+    # The windows are drawn light, so native parts must not turn dark with the system.
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     app.setStyleSheet(STYLE)
     app.setQuitOnLastWindowClosed(False)
     window = FanakWindow()

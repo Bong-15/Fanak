@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
@@ -20,7 +21,7 @@ import pypdfium2 as pdfium
 
 register_heif_opener()
 
-APP_VERSION = "1.6.4"
+APP_VERSION = "1.7.0"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".jfif", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"}
 IMAGE_FORMATS = {"PNG": "png", "JPG": "jpg", "TIFF": "tiff", "BMP": "bmp", "GIF": "gif", "WEBP": "webp", "HEIC": "heic"}
 HWP_EXTS = {".hwp", ".hwt", ".hwpx", ".hwtx", ".owpml", ".hml", ".hwpml"}
@@ -28,6 +29,32 @@ OFFICE_EXTS = {".doc", ".docx", ".docm", ".ppt", ".pptx", ".pptm", ".xls", ".xls
 MD_EXTS = HWP_EXTS | {".docx", ".docm", ".pptx", ".pptm", ".xlsx", ".xlsm", ".pdf", ".txt", ".csv", ".tsv", ".html", ".htm", ".rtf"}
 DOCUMENT_EXTS = OFFICE_EXTS | HWP_EXTS | {".txt", ".html", ".htm", ".rtf", ".csv", ".tsv"}
 MAX_PIXELS = 100_000_000
+A4_POINTS = (595.276, 841.89)
+# PDFium is not thread-safe, and a conversion may run while a window draws a preview.
+PDFIUM_LOCK = threading.RLock()
+
+
+class Cancelled(Exception):
+    """The user stopped the work; nothing was saved for this file."""
+
+
+def natural_key(name: str):
+    """The order Finder shows, so scan2 comes before scan10."""
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part.casefold()) for part in re.split(r"(\d+)", name) if part]
+
+
+def parse_range(text: str, count: int):
+    """Page numbers of a range such as "1-5, 8", or None when it does not fit the document."""
+    pages = set()
+    for part in re.sub(r"\s*[-~]\s*", "-", text).replace(",", " ").split():
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+        if not match:
+            return None
+        first, last = int(match[1]), int(match[2] or match[1])
+        if not 1 <= first <= last <= count:
+            return None
+        pages.update(range(first, last + 1))
+    return pages or None
 
 
 def resource(name: str) -> Path:
@@ -366,12 +393,45 @@ def signature_extract(source: Path, threshold=220, trim=True):
     return write_new(source, "_서명", "png", encode_image(signature_image(load_image(source), threshold, trim), "PNG"))
 
 
-def open_pdf(path: Path):
-    pdf = pikepdf.Pdf.open(path)
-    if pdf.is_encrypted:
+LOCKED_PDF = "암호가 걸린 PDF입니다. \"암호…\"에서 먼저 해제해 주세요."
+
+
+def open_pdf(path: Path, restricted=False):
+    """restricted also accepts a file that opens without a password but limits editing."""
+    try:
+        pdf = pikepdf.Pdf.open(path)
+    except pikepdf.PasswordError as exc:
+        raise ValueError(LOCKED_PDF) from exc
+    if pdf.is_encrypted and not restricted:
         pdf.close()
-        raise ValueError("암호가 걸린 PDF는 잠금을 먼저 해제해 주세요.")
+        raise ValueError(LOCKED_PDF)
     return pdf
+
+
+def pdf_encrypted(path: Path):
+    try:
+        with pikepdf.Pdf.open(path) as pdf:
+            return pdf.is_encrypted
+    except pikepdf.PasswordError:
+        return True
+
+
+def pdf_password(source: Path, password: str, protect: bool):
+    """Removes a known password, or saves a copy that asks for a new one (AES-256)."""
+    if not password:
+        raise ValueError("암호를 입력해 주세요.")
+    encrypted = pdf_encrypted(source)
+    if protect and encrypted:
+        raise ValueError("이미 암호가 걸린 PDF입니다. 먼저 암호를 해제해 주세요.")
+    if not protect and not encrypted:
+        raise ValueError("암호가 걸려 있지 않은 PDF입니다.")
+    try:
+        with pikepdf.Pdf.open(source, password="" if protect else password) as pdf:
+            if protect:
+                return save_pdf(pdf, source, "_암호설정", encryption=pikepdf.Encryption(user=password, owner=password, R=6), password=password)
+            return save_pdf(pdf, source, "_암호해제")
+    except pikepdf.PasswordError as exc:
+        raise ValueError("암호가 맞지 않습니다.") from exc
 
 
 def pdf_page_count(path: Path):
@@ -379,11 +439,11 @@ def pdf_page_count(path: Path):
         return len(pdf.pages)
 
 
-def save_pdf(pdf, source: Path, suffix: str, compress=False, must_reduce=False):
+def save_pdf(pdf, source: Path, suffix: str, compress=False, must_reduce=False, encryption=False, password=""):
     with tempfile.TemporaryDirectory(prefix="fanak-") as folder:
         temp = Path(folder) / "output.pdf"
-        pdf.save(temp, compress_streams=True, recompress_flate=compress, object_stream_mode=pikepdf.ObjectStreamMode.generate if compress else pikepdf.ObjectStreamMode.preserve)
-        with pikepdf.Pdf.open(temp) as check:
+        pdf.save(temp, compress_streams=True, recompress_flate=compress, object_stream_mode=pikepdf.ObjectStreamMode.generate if compress else pikepdf.ObjectStreamMode.preserve, encryption=encryption)
+        with pikepdf.Pdf.open(temp, password=password) as check:
             if len(check.pages) != len(pdf.pages):
                 raise ValueError("PDF 페이지 수를 확인할 수 없습니다.")
         if must_reduce and temp.stat().st_size >= source.stat().st_size:
@@ -443,7 +503,7 @@ def pdf_compress(source: Path, mode="Lossless"):
 
 
 def pdf_render(source: Path, page_number: int, dpi=144, max_size=None):
-    with pdfium.PdfDocument(str(source)) as document:
+    with PDFIUM_LOCK, pdfium.PdfDocument(str(source)) as document:
         if not 1 <= page_number <= len(document):
             raise ValueError("페이지 번호가 올바르지 않습니다.")
         page = document[page_number - 1]
@@ -458,6 +518,29 @@ def pdf_render(source: Path, page_number: int, dpi=144, max_size=None):
                 image = bitmap.to_pil().convert("RGBA")
                 image.info["dpi"] = (dpi, dpi)
                 return image.copy()
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+
+
+def pdf_render_area(source: Path, page_number: int, area, pixels: int, longest=False):
+    """Draws part of a page, given as fractions from its upper-left corner, at an exact pixel width (or longest side)."""
+    left, top, right, bottom = area
+    with PDFIUM_LOCK, pdfium.PdfDocument(str(source)) as document:
+        page = document[page_number - 1]
+        try:
+            page_width, page_height = page.get_size()
+            wide, high = page_width * (right - left), page_height * (bottom - top)
+            scale = pixels / (max(wide, high) if longest else wide)
+            width, height = max(1, round(wide * scale)), max(1, round(high * scale))
+            dimensions(width, height)
+            bitmap = pdfium.PdfBitmap.new_native(width, height, pdfium.raw.FPDFBitmap_BGRx)
+            try:
+                bitmap.fill_rect((255, 255, 255, 255), 0, 0, width, height)
+                pdfium.raw.FPDF_RenderPageBitmap(bitmap, page, -round(left * page_width * scale), -round(top * page_height * scale),
+                                                 round(page_width * scale), round(page_height * scale), 0, pdfium.raw.FPDF_ANNOT)
+                return bitmap.to_pil().convert("RGB")
             finally:
                 bitmap.close()
         finally:
@@ -498,16 +581,27 @@ def pdf_image_object(pdf, image: Image.Image):
     return obj
 
 
-def images_to_pdf(paths):
+def images_to_pdf(paths, a4_margin_mm=None):
+    """One page per picture, at its own size or, with a margin given, on an A4 sheet."""
+    if a4_margin_mm is not None and not 0 <= a4_margin_mm <= 90:
+        raise ValueError("A4 여백은 0~90 mm로 지정하세요.")
     with pikepdf.Pdf.new() as pdf:
         for source in paths:
             image = load_image(Path(source))
             x_dpi, y_dpi = dpi_of(image)
             width, height = image.width * 72 / x_dpi, image.height * 72 / y_dpi
-            page = pdf.add_blank_page(page_size=(max(3, width), max(3, height)))
+            sheet, left, bottom = (max(3, width), max(3, height)), 0, 0
+            if a4_margin_mm is not None:
+                # The sheet turns with the picture, and a small picture is not blown up.
+                sheet = A4_POINTS[::-1] if width > height else A4_POINTS
+                margin = a4_margin_mm * 72 / 25.4
+                scale = min(1, (sheet[0] - margin * 2) / width, (sheet[1] - margin * 2) / height)
+                width, height = width * scale, height * scale
+                left, bottom = (sheet[0] - width) / 2, (sheet[1] - height) / 2
+            page = pdf.add_blank_page(page_size=sheet)
             obj = pdf_image_object(pdf, white_background(image))
             page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Photo=obj))
-            page.Contents = pdf.make_stream(f"q {width:.8f} 0 0 {height:.8f} 0 0 cm /Photo Do Q\n".encode())
+            page.Contents = pdf.make_stream(f"q {width:.8f} 0 0 {height:.8f} {left:.8f} {bottom:.8f} cm /Photo Do Q\n".encode())
         return save_pdf(pdf, Path(paths[0]), "" if len(paths) == 1 else "_병합")
 
 
@@ -620,19 +714,30 @@ def ocr_languages():
     return json.loads(result.stdout)
 
 
-def ocr_text(image: Image.Image, language=""):
+def run_ocr(image: Image.Image, language, *options):
     with tempfile.TemporaryDirectory(prefix="fanak-ocr-") as folder:
         path = Path(folder) / "image.png"
         working = image.copy()
         working.thumbnail((10000, 10000), Image.Resampling.LANCZOS)
         white_background(working).save(path)
-        args = [str(ocr_executable()), str(path)]
+        args = [str(ocr_executable()), *options, str(path)]
         if language:
             args.append(language)
         result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=120)
         if result.returncode:
             raise RuntimeError(result.stderr.strip() or "OCR을 실행할 수 없습니다.")
         return result.stdout.strip()
+
+
+def ocr_text(image: Image.Image, language=""):
+    return run_ocr(image, language)
+
+
+def ocr_lines(image: Image.Image, language=""):
+    """Recognised lines with their words. A quad lists the upper-left, upper-right, lower-right and lower-left
+    corners as fractions of the image, measured from its upper-left corner."""
+    import json
+    return json.loads(run_ocr(image, language, "--words"))
 
 
 def ocr_save(source, language="", edited=None):
