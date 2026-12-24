@@ -49,8 +49,8 @@ with tempfile.TemporaryDirectory(prefix="fanak-package-") as folder:
     locked = Path(run("--convert", "PDFPASSWORD", "--set-password", "--password-stdin", pdf, text="비밀\n"))
     unlocked = Path(run("--convert", "PDFPASSWORD", "--password-stdin", locked, text="비밀\n"))
     assert len(pikepdf.Pdf.open(unlocked).pages) == 2
-    figure = Image.open(Path(run("--convert", "FIGURE", "--figure-width", "50", image)))
-    assert figure.width == 591 and figure.mode == "RGB"
+    figure = Image.open(Path(run("--convert", "FIGURE", "--figure-width", "25", image)))
+    assert figure.width == 295 and figure.mode == "RGB"
     split = [Path(path) for path in run("--convert", "PDFSPLIT", pdf).splitlines()]
     assert len(split) == 2 and all(len(pikepdf.Pdf.open(path).pages) == 1 for path in split)
     editable = Document(Path(run("--convert", "PDFDOCX", pdf)))
