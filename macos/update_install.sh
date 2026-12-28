@@ -19,7 +19,7 @@ fail() {
         /bin/mv "$backup" "$bundle" || return 1
     fi
     if [[ "$smoke" != "--smoke" ]]; then
-        /usr/bin/osascript -e 'display alert "Fanak 업데이트 실패" message "기존 Fanak을 다시 실행해 주세요."' >/dev/null 2>&1 || true
+        /usr/bin/osascript -e 'display alert "FoxDrop 업데이트 실패" message "기존 FoxDrop을 다시 실행해 주세요."' >/dev/null 2>&1 || true
         /usr/bin/open -n "$bundle" || true
     fi
     return 1

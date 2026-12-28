@@ -34,7 +34,7 @@ def markdown_helper():
         path = resource(name)
         if path.is_file():
             return path
-    raise RuntimeError("Fanak의 문서 읽기 도구를 찾지 못했습니다.")
+    raise RuntimeError("FoxDrop의 문서 읽기 도구를 찾지 못했습니다.")
 
 
 def shared_markdown(source):

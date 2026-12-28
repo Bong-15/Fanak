@@ -1,4 +1,4 @@
-"""Korean desktop interface for Fanak's local conversion tools."""
+"""Korean desktop interface for FoxDrop's local conversion tools."""
 from __future__ import annotations
 
 import json
@@ -77,7 +77,7 @@ def format_combo(original=True, formats=None):
 
 
 def error(parent, exc):
-    QMessageBox.warning(parent, "Fanak", str(exc))
+    QMessageBox.warning(parent, "FoxDrop", str(exc))
 
 
 def guarded(parent, action):
@@ -1069,12 +1069,12 @@ class UpdateTask(QRunnable):
 class UpdateDialog(QDialog):
     def __init__(self, parent, release, bundle, install):
         super().__init__(parent)
-        self.setWindowTitle("Fanak 업데이트")
+        self.setWindowTitle("FoxDrop 업데이트")
         self.resize(460, 360)
         self.release, self.bundle, self.install = release, bundle, install
         self.task, self.work, self.installing = None, None, False
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Fanak {release.version} 업데이트"))
+        layout.addWidget(QLabel(f"FoxDrop {release.version} 업데이트"))
         layout.addWidget(note(f"현재 {core.APP_VERSION} · 다운로드 {release.size / 1048576:.0f} MB"))
         notes = QTextEdit(); notes.setReadOnly(True); notes.setPlainText(release.notes); layout.addWidget(notes, 1)
         self.status = note("환경설정과 서명을 유지하며 앱을 재시작합니다."); layout.addWidget(self.status)
@@ -1472,7 +1472,7 @@ def configure_autostart(enabled):
         return
     bundle = Path(sys.executable).resolve().parent.parent.parent
     if bundle.suffix != ".app":
-        raise ValueError("응용 프로그램 폴더에 Fanak.app을 설치한 뒤 설정해 주세요.")
+        raise ValueError("응용 프로그램 폴더에 FoxDrop 앱을 설치한 뒤 설정해 주세요.")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(plistlib.dumps({"Label": "com.bong15.fanak", "ProgramArguments": ["/usr/bin/open", "-a", str(bundle)], "RunAtLoad": True}))
 
@@ -1480,7 +1480,7 @@ def configure_autostart(enabled):
 class FanakWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"Fanak · {core.APP_VERSION}")
+        self.setWindowTitle(f"FoxDrop · {core.APP_VERSION}")
         self.resize(960, 680)
         self.setMinimumSize(720, 530)
         self.setWindowIcon(QIcon(str(core.resource("Fanak.png"))))
@@ -1522,7 +1522,7 @@ class FanakWindow(QMainWindow):
         layout = QVBoxLayout(base)
         layout.setContentsMargins(24, 24, 24, 18)
         header = QHBoxLayout()
-        title = QLabel("Fanak")
+        title = QLabel("FoxDrop")
         title.setObjectName("title")
         icon = QLabel()
         icon.setPixmap(QPixmap(str(core.resource("Fanak.png"))).scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
@@ -1602,9 +1602,9 @@ class FanakWindow(QMainWindow):
         file_menu.addAction("종료", QApplication.instance().quit, QKeySequence.StandardKey.Quit)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(self.windowIcon(), self)
-            self.tray.setToolTip("Fanak")
+            self.tray.setToolTip("FoxDrop")
             tray_menu = QMenu()
-            tray_menu.addAction("Fanak 열기", self.show_at_cursor)
+            tray_menu.addAction("FoxDrop 열기", self.show_at_cursor)
             tray_menu.addAction("파일 선택하여 변환…", self.choose_files)
             tray_menu.addAction("서명 보관함", lambda: SignatureLibraryDialog(self).exec())
             tray_menu.addAction("설정", self.open_settings)
@@ -1635,7 +1635,7 @@ class FanakWindow(QMainWindow):
             if manual: error(self, message)
             return
         if release is None:
-            if manual: QMessageBox.information(self, "Fanak 업데이트", "현재 최신 버전입니다.")
+            if manual: QMessageBox.information(self, "FoxDrop 업데이트", "현재 최신 버전입니다.")
             return
         if not manual and QApplication.activeModalWidget() is not None:
             return
@@ -2003,7 +2003,7 @@ class FanakWindow(QMainWindow):
         if errors:
             error(self, "\n".join(errors))
         if self.settings["notifications"] and self.tray is not None:
-            self.tray.showMessage("Fanak", summary, self.windowIcon(), 3500)
+            self.tray.showMessage("FoxDrop", summary, self.windowIcon(), 3500)
         self.refresh_actions()
 
     def show_output(self):
@@ -2015,7 +2015,7 @@ class FanakWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.outputs[0]).parent)))
 
     def open_settings(self):
-        dialog = OptionsDialog(self, "Fanak 설정", "기본 DPI와 메뉴 호출 키를 지정하세요. Finder에서 파일을 끌면서 등록한 키를 함께 누르면 원형 메뉴가 열립니다.")
+        dialog = OptionsDialog(self, "FoxDrop 설정", "기본 DPI와 메뉴 호출 키를 지정하세요. Finder에서 파일을 끌면서 등록한 키를 함께 누르면 원형 메뉴가 열립니다.")
         dpi = spin(1, 2400, self.settings["dpi"])
         notifications = QCheckBox("완료 알림")
         notifications.setChecked(self.settings["notifications"])
@@ -2024,7 +2024,7 @@ class FanakWindow(QMainWindow):
         hotkey_select = hotkey_field(dialog, saved_keys(self.settings))
         hotkey_select.setEnabled(hotkey.isChecked())
         hotkey.toggled.connect(hotkey_select.setEnabled)
-        autostart = QCheckBox("로그인 시 Fanak 실행")
+        autostart = QCheckBox("로그인 시 FoxDrop 실행")
         autostart.setChecked(launch_agent_path().exists())
         autostart.setEnabled(sys.platform == "darwin" and getattr(sys, "frozen", False))
         auto_update = QCheckBox("자동으로 최신 버전 확인")
@@ -2037,7 +2037,7 @@ class FanakWindow(QMainWindow):
 
             def refresh_permission():
                 permission.setText("입력 모니터링 권한이 허용되어 있습니다." if self.native_input.has_permission() else
-                                   "단축키가 동작하지 않으면 시스템 설정 → 개인정보 보호 및 보안 → 입력 모니터링에서 Fanak을 허용해 주세요.")
+                                   "단축키가 동작하지 않으면 시스템 설정 → 개인정보 보호 및 보안 → 입력 모니터링에서 FoxDrop을 허용해 주세요.")
 
             def request_permission():
                 if self.native_input.has_permission():
@@ -2048,8 +2048,8 @@ class FanakWindow(QMainWindow):
                 opened = QDesktopServices.openUrl(QUrl(INPUT_SETTINGS_URL))
                 permission.setText(("시스템 설정의 입력 모니터링 화면을 열었습니다. " if opened else
                                     "시스템 설정 → 개인정보 보호 및 보안 → 입력 모니터링을 열어 주세요. ") +
-                                   "Fanak을 켠 뒤 앱을 종료하고 다시 실행하세요. "
-                                   "이미 켜져 있다면 목록에서 Fanak을 −로 지우고 +로 다시 추가하세요.")
+                                   "FoxDrop을 켠 뒤 앱을 종료하고 다시 실행하세요. "
+                                   "이미 켜져 있다면 목록에서 FoxDrop(또는 Fanak)을 −로 지우고 +로 다시 추가하세요.")
 
             refresh_permission()
             dialog.layout.addWidget(permission)

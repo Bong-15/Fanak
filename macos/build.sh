@@ -69,7 +69,7 @@ verify_app "$temporary/staging/Fanak.app"
 ln -s /Applications "$temporary/staging/Applications"
 cp README.md "$temporary/staging/사용설명서.md"
 # APFS preserves filename normalization. HFS+ can change Unicode names and invalidate the app signature.
-hdiutil create -ov -volname "Fanak" -srcfolder "$temporary/staging" -fs APFS -format UDRW "$temporary/writable.dmg"
+hdiutil create -ov -volname "FoxDrop" -srcfolder "$temporary/staging" -fs APFS -format UDRW "$temporary/writable.dmg"
 hdiutil convert "$temporary/writable.dmg" -format UDZO -ov -o "$dmg"
 hdiutil verify "$dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
@@ -85,7 +85,12 @@ python packaged_smoke.py "$installed/Contents/MacOS/Fanak"
 python - "$installed" <<'PY'
 import subprocess
 import sys
+from AppKit import NSBundle, NSFileManager
 
+shown = str(NSFileManager.defaultManager().displayNameAtPath_(sys.argv[1]))
+assert shown.removesuffix(".app") == "FoxDrop", f"Finder shows {shown}"
+assert NSBundle.bundleWithPath_(sys.argv[1]).localizedInfoDictionary()["CFBundleName"] == "FoxDrop"
+print("PASS: Finder and the menu bar show FoxDrop")
 subprocess.run(["/usr/bin/open", "-W", "-n", "-a", sys.argv[1], "--args", "--gui-smoke"], check=True, timeout=90)
 print("PASS: app copied from DMG launches via macOS Launch Services")
 PY

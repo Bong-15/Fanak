@@ -16,15 +16,21 @@ def configure(bundle):
         info = plistlib.load(stream)
     version = APP_VERSION
     info.update(
-        CFBundleDisplayName="Fanak", CFBundleShortVersionString=version, CFBundleVersion=version,
+        # Finder shows the localized name only while this one matches the Fanak.app file name, which updates rely on.
+        CFBundleDisplayName="Fanak", LSHasLocalizedDisplayName=True, CFBundleShortVersionString=version, CFBundleVersion=version,
         LSApplicationCategoryType="public.app-category.utilities", LSMinimumSystemVersion="15.0", NSHighResolutionCapable=True,
         CFBundleDocumentTypes=[{
-            "CFBundleTypeName": "Fanak 지원 파일", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+            "CFBundleTypeName": "FoxDrop 지원 파일", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
             "CFBundleTypeExtensions": ["png", "jpg", "jpeg", "jfif", "tif", "tiff", "bmp", "gif", "webp", "heic", "heif", "pdf", "doc", "docx", "docm", "ppt", "pptx", "pptm", "xls", "xlsx", "xlsm", "csv", "tsv", "txt", "html", "htm", "rtf", "hwp", "hwt", "hwpx", "hwtx", "owpml", "hml", "hwpml"] + sorted(ext[1:] for ext in VIDEO_EXTS | AUDIO_EXTS),
         }],
     )
     with info_file.open("wb") as stream:
         plistlib.dump(info, stream)
+    for language in ("en", "ko", "ja"):
+        folder = bundle / "Contents" / "Resources" / f"{language}.lproj"
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "InfoPlist.strings").open("wb") as stream:
+            plistlib.dump({"CFBundleDisplayName": "FoxDrop", "CFBundleName": "FoxDrop"}, stream)
 
 
 def license_files(destination):

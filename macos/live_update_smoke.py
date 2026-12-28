@@ -1,4 +1,4 @@
-"""Test the published 1.6.1 and 1.7.0 -> 1.7.1 update paths on an Apple Silicon CI runner."""
+"""Test the published 1.6.1 and 1.7.1 -> 1.7.2 update paths on an Apple Silicon CI runner."""
 from __future__ import annotations
 
 import hashlib
@@ -21,9 +21,9 @@ import fanak_updates as updates
 # 1.6.1 is the first release that can update itself.
 PREVIOUS_RELEASES = (
     ("1.6.1", "261222-macos-ver1.6.1", "bffad03acd97b59b9d640b78bfafe7f1e43af8da"),
-    ("1.7.0", "261224-macos-ver1.7", "f825e0609bf10fff09c04bdc766d0e3ac3ed8c8c"),
+    ("1.7.1", "261228-macos-ver1.7.1", "2401611d160a69095bf0ea376afdfbf8645ac757"),
 )
-TARGET = "1.7.1"
+TARGET = "1.7.2"
 
 
 def child(bundle, version):

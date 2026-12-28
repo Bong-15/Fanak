@@ -127,7 +127,7 @@ def validate_bundle(bundle, version):
 
 def stage_dmg(dmg, bundle, version, work):
     if bundle.suffix != ".app" or not (bundle / "Contents/Info.plist").is_file():
-        raise ValueError("응용 프로그램 폴더에 Fanak.app을 먼저 설치해 주세요.")
+        raise ValueError("응용 프로그램 폴더에 FoxDrop 앱을 먼저 설치해 주세요.")
     command("/usr/bin/hdiutil", "verify", dmg, timeout=300)
     with tempfile.TemporaryDirectory(prefix="fanak-mount-") as mounted:
         command("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mounted, dmg, timeout=300)
@@ -145,11 +145,11 @@ def stage_dmg(dmg, bundle, version, work):
 
 def prepare(release, bundle, progress, cancelled):
     if bundle.suffix != ".app" or not (bundle / "Contents/Info.plist").is_file():
-        raise ValueError("응용 프로그램 폴더에 Fanak.app을 먼저 설치해 주세요.")
+        raise ValueError("응용 프로그램 폴더에 FoxDrop 앱을 먼저 설치해 주세요.")
     try:
         work = Path(tempfile.mkdtemp(prefix=".fanak-update-", dir=bundle.parent))
     except PermissionError as exc:
-        raise PermissionError("Fanak이 설치된 폴더에 쓰기 권한이 필요합니다. 응용 프로그램 폴더로 이동해 주세요.") from exc
+        raise PermissionError("FoxDrop이 설치된 폴더에 쓰기 권한이 필요합니다. 응용 프로그램 폴더로 이동해 주세요.") from exc
     try:
         with tempfile.TemporaryDirectory(prefix="fanak-download-") as folder:
             dmg = Path(folder) / "update.dmg"
