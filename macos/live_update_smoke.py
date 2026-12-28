@@ -1,4 +1,4 @@
-"""Test the published 1.6.4 -> 1.7.0 update path on an Apple Silicon CI runner."""
+"""Test the published 1.6.1 and 1.7.0 -> 1.7.1 update paths on an Apple Silicon CI runner."""
 from __future__ import annotations
 
 import hashlib
@@ -18,18 +18,20 @@ from PIL import Image
 import fanak_core as core
 import fanak_updates as updates
 
-PREVIOUS = "1.6.4"
-PREVIOUS_TAG = "261222-macos-ver1.6.4"
-PREVIOUS_COMMIT = "ec28a37c5a88754cddadf6bf7ba269eb9c8c26c5"
-TARGET = "1.7.0"
+# 1.6.1 is the first release that can update itself.
+PREVIOUS_RELEASES = (
+    ("1.6.1", "261222-macos-ver1.6.1", "bffad03acd97b59b9d640b78bfafe7f1e43af8da"),
+    ("1.7.0", "261224-macos-ver1.7", "f825e0609bf10fff09c04bdc766d0e3ac3ed8c8c"),
+)
+TARGET = "1.7.1"
 
 
-def child(bundle):
+def child(bundle, version):
     # Runs from a copy of the previous release's own source, so this is the update dialog its users see.
     from PySide6.QtCore import QTimer
     from fanak_ui import FanakApplication, FanakWindow, STYLE
 
-    assert core.APP_VERSION == PREVIOUS
+    assert core.APP_VERSION == version
     app = FanakApplication(["Fanak"])
     app.setStyleSheet(STYLE)
     app.setQuitOnLastWindowClosed(False)
@@ -44,7 +46,7 @@ def child(bundle):
         dialog = window.update_dialog
         if dialog is not None and not clicked:
             if dialog.release.version != TARGET:
-                raise RuntimeError(f"Wrong release selected by {PREVIOUS}")
+                raise RuntimeError(f"Wrong release selected by {version}")
             clicked = True
             print(f"PASS: previous update dialog found the published {TARGET} release", flush=True)
             dialog.action.click()
@@ -72,18 +74,23 @@ def main():
         return
     with updates.request(updates.API, True) as response:
         releases = json.load(response)
-    candidate = updates.select_release(releases, PREVIOUS)
-    if not candidate or candidate.version != core.APP_VERSION:
-        print("Live update test pending until the new release is published")
-        return
-    previous = updates.select_release([r for r in releases if r.get("tag_name") == PREVIOUS_TAG], "1.6.3")
-    assert previous and previous.version == PREVIOUS
+    for version, tag, commit in PREVIOUS_RELEASES:
+        candidate = updates.select_release(releases, version)
+        if not candidate or candidate.version != core.APP_VERSION:
+            print("Live update test pending until the new release is published")
+            return
+        check_update(releases, candidate, version, tag, commit)
+
+
+def check_update(releases, candidate, version, tag, commit):
+    previous = updates.select_release([r for r in releases if r.get("tag_name") == tag], "1.0.0")
+    assert previous and previous.version == version
     root = Path(__file__).resolve().parent
-    subprocess.run(["git", "fetch", "--depth=1", "origin", PREVIOUS_COMMIT], cwd=root, check=True, timeout=120)
+    subprocess.run(["git", "fetch", "--depth=1", "origin", commit], cwd=root, check=True, timeout=120)
 
     with tempfile.TemporaryDirectory(prefix="fanak-live-update-") as directory:
         folder = Path(directory).resolve()
-        archive = subprocess.check_output(["git", "archive", PREVIOUS_COMMIT, "macos", "src/Fanak.png"], cwd=root.parent)
+        archive = subprocess.check_output(["git", "archive", commit, "macos", "src/Fanak.png"], cwd=root.parent)
         subprocess.run(["/usr/bin/tar", "-x", "-C", str(folder)], input=archive, check=True)
         previous_script = folder / "macos" / "live_update_smoke.py"
         previous_script.write_bytes(Path(__file__).read_bytes())
@@ -94,12 +101,12 @@ def main():
             updates.command("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg, timeout=300)
             try:
                 app = Path(mount) / "Fanak.app"
-                updates.validate_bundle(app, PREVIOUS)
+                updates.validate_bundle(app, version)
                 updates.command("/usr/bin/ditto", app, bundle, timeout=300)
             finally:
                 updates.command("/usr/bin/hdiutil", "detach", mount)
         executable = bundle / "Contents/MacOS/Fanak"
-        assert subprocess.check_output([str(executable), "--version"], text=True).strip() == PREVIOUS
+        assert subprocess.check_output([str(executable), "--version"], text=True).strip() == version
         subprocess.run(["/usr/bin/open", "-W", "-n", "-a", str(bundle), "--args", "--gui-smoke"], check=True, timeout=90)
 
         from fanak_ui import read_settings, save_settings
@@ -116,7 +123,7 @@ def main():
         expected_settings = {"dpi": 450, "notifications": False, "hotkey": False, "hotkey_keys": serialize_keys((key_binding(101, "F9"),)), "auto_check_updates": False}
         save_settings(expected_settings)
         try:
-            subprocess.run([sys.executable, str(previous_script), "--child", str(bundle)], check=True, timeout=300)
+            subprocess.run([sys.executable, str(previous_script), "--child", str(bundle), version], check=True, timeout=300)
             deadline = time.monotonic() + 90
             installed = ""
             while time.monotonic() < deadline:
@@ -135,7 +142,7 @@ def main():
             assert read_settings() == expected_settings
             assert hashlib.sha256(signature.read_bytes()).hexdigest() == signature_hash
             assert not list(folder.glob(".fanak-update-*")), "Update staging folder was not cleaned"
-            print(f"PASS: published Apple Silicon {PREVIOUS} -> {TARGET} update dialog, verified DMG, original bundle replacement, relaunch, settings and signature preservation")
+            print(f"PASS: published Apple Silicon {version} -> {TARGET} update dialog, verified DMG, original bundle replacement, relaunch, settings and signature preservation")
         finally:
             for pid in running_pids(executable):
                 os.kill(pid, signal.SIGTERM)
@@ -147,7 +154,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--child":
-        child(Path(sys.argv[2]))
+    if len(sys.argv) == 4 and sys.argv[1] == "--child":
+        child(Path(sys.argv[2]), sys.argv[3])
     else:
         main()

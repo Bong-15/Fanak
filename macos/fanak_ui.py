@@ -39,6 +39,9 @@ def image_pixmap(image):
     return QPixmap.fromImage(ImageQt(image.convert("RGBA")))
 
 
+INPUT_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+
+
 def button(text, slot=None):
     result = QPushButton(text)
     if slot:
@@ -2037,9 +2040,16 @@ class FanakWindow(QMainWindow):
                                    "단축키가 동작하지 않으면 시스템 설정 → 개인정보 보호 및 보안 → 입력 모니터링에서 Fanak을 허용해 주세요.")
 
             def request_permission():
-                if not self.native_input.has_permission():
-                    self.native_input.request_permission()
-                refresh_permission()
+                if self.native_input.has_permission():
+                    permission.setText("확인했습니다. 입력 모니터링 권한이 허용되어 있습니다.")
+                    return
+                # macOS shows its own prompt only once, so always open the settings pane as well.
+                self.native_input.request_permission()
+                opened = QDesktopServices.openUrl(QUrl(INPUT_SETTINGS_URL))
+                permission.setText(("시스템 설정의 입력 모니터링 화면을 열었습니다. " if opened else
+                                    "시스템 설정 → 개인정보 보호 및 보안 → 입력 모니터링을 열어 주세요. ") +
+                                   "Fanak을 켠 뒤 앱을 종료하고 다시 실행하세요. "
+                                   "이미 켜져 있다면 목록에서 Fanak을 −로 지우고 +로 다시 추가하세요.")
 
             refresh_permission()
             dialog.layout.addWidget(permission)

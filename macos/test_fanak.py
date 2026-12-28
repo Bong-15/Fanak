@@ -3,7 +3,9 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pikepdf
@@ -732,6 +734,24 @@ def test_gui(qt_app, tmp_path, monkeypatch):
     widget.settings["hotkey"] = False
     widget.configure_hotkey()
     assert not widget.hotkey_timer.isActive()
+    from PySide6.QtWidgets import QLabel, QPushButton
+    asked, visited, shown = [], [], []
+    simulated.has_permission = lambda: False
+    simulated.request_permission = lambda: asked.append(True)
+    monkeypatch.setattr(fanak_ui.QDesktopServices, "openUrl", lambda url: visited.append(url.toString()) or True)
+
+    def click_permission(dialog):
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == "입력 권한 확인").click()
+        shown.append(" ".join(label.text() for label in dialog.findChildren(QLabel)))
+        return 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fanak_ui.OptionsDialog, "exec", click_permission)
+        widget.open_settings()
+        assert asked == [True] and visited == [fanak_ui.INPUT_SETTINGS_URL] and "화면을 열었습니다" in shown[-1]
+        simulated.has_permission = lambda: True
+        widget.open_settings()
+        assert len(visited) == 1 and "확인했습니다" in shown[-1]
     merge = ImageMergeDialog(widget, [a, b], 300)
     merge.list.setCurrentRow(1)
     merge.list.shift(-1)
@@ -918,3 +938,15 @@ def test_native_ocr(tmp_path):
         font = ImageFont.truetype(str(korean_font_path), 60)
         ImageDraw.Draw(korean).text((24, 30), "한글 글자 인식 2026", font=font, fill="black")
         assert "한글" in core.ocr_text(korean, "ko-KR")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS System Settings")
+def test_input_settings_page_opens():
+    from fanak_ui import INPUT_SETTINGS_URL
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        pytest.skip("Opens System Settings, so only on the CI runner")
+    subprocess.run(["/usr/bin/open", INPUT_SETTINGS_URL], check=True, timeout=30)
+    deadline = time.monotonic() + 20
+    while subprocess.run(["/usr/bin/pgrep", "-x", "System Settings"], stdout=subprocess.DEVNULL).returncode:
+        assert time.monotonic() < deadline, "System Settings did not open"
+        time.sleep(0.5)
