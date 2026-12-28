@@ -40,7 +40,7 @@ namespace Fanak
             _changed = changed;
             _checkUpdate = checkUpdate;
 
-            Title = "Fanak 변환기 설정";
+            Title = "FoxDrop 설정";
             Width = 540;
             // Fixed, so the window does not jump in size from tab to tab.
             Height = Math.Min(660, Math.Max(400, SystemParameters.WorkArea.Height - 40));
@@ -375,8 +375,8 @@ namespace Fanak
             DockPanel.SetDock(fox, Dock.Left);
             about.Children.Add(fox);
             var aboutText = new StackPanel();
-            aboutText.Children.Add(Ui.Heading("Fanak 변환기 " + Version));
-            TextBlock text = Ui.Hint("Fanak(فنك)은 사막여우를 뜻하는 아랍어입니다. 이 폴더만 복사하면 다른 PC에서도 설치 없이 실행됩니다. 파일은 PC 안에서만 처리하며 외부로 보내지 않습니다.");
+            aboutText.Children.Add(Ui.Heading("FoxDrop " + Version));
+            TextBlock text = Ui.Hint("예전 이름은 Fanak(사막여우)입니다. 실행 파일과 설정 폴더는 업데이트가 이어지도록 예전 이름을 그대로 씁니다. 이 폴더만 복사하면 다른 PC에서도 설치 없이 실행됩니다. 파일은 PC 안에서만 처리하며 외부로 보내지 않습니다.");
             text.Margin = new Thickness(0, 6, 0, 0);
             aboutText.Children.Add(text);
             about.Children.Add(aboutText);

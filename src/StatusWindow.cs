@@ -58,7 +58,7 @@ namespace Fanak
             _cancel = cancel;
             _openLog = openLog;
 
-            Title = "Fanak 변환기";
+            Title = "FoxDrop";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;

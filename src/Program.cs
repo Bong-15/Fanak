@@ -391,7 +391,7 @@ namespace Fanak
             }
             else if (_settings.NotifyOnDone && !background)
             {
-                ShowBalloon("Fanak 변환기 실행 중", "파일을 끌다가 " + HotkeyInfo.Label(_settings.HotkeyKeys) + " 키를 누르면 메뉴가 열립니다.", WinForms.ToolTipIcon.None);
+                ShowBalloon("FoxDrop 실행 중", "파일을 끌다가 " + HotkeyInfo.Label(_settings.HotkeyKeys) + " 키를 누르면 메뉴가 열립니다.", WinForms.ToolTipIcon.None);
             }
             _updateTimer.Tick += (s, e) => { _updateTimer.Interval = TimeSpan.FromHours(8); if (_settings.AutoCheckUpdates) CheckUpdates(false); };
             _updateTimer.Start();
@@ -442,12 +442,12 @@ namespace Fanak
                 _settings.LastUpdateCheck = DateTime.UtcNow;
                 _settings.Save();
                 if (!manual && release != null && release.Version.ToString() == _settings.SkippedVersion) return;
-                if (release == null) { if (manual) MessageBox.Show("현재 최신 버전입니다.", "Fanak 업데이트"); return; }
+                if (release == null) { if (manual) MessageBox.Show("현재 최신 버전입니다.", "FoxDrop 업데이트"); return; }
                 _updateWindow = new UpdateWindow(release, InstallUpdate, () => { _settings.SkippedVersion = release.Version.ToString(); _settings.Save(); }, !manual);
                 _updateWindow.Closed += (s, e) => _updateWindow = null;
                 _updateWindow.Show();
             }
-            catch (Exception ex) { Log.Write("업데이트 확인 실패: " + ex.Message); if (manual) MessageBox.Show(ex.Message, "Fanak 업데이트"); }
+            catch (Exception ex) { Log.Write("업데이트 확인 실패: " + ex.Message); if (manual) MessageBox.Show(ex.Message, "FoxDrop 업데이트"); }
             finally { _checkingUpdates = false; }
         }
 
@@ -673,7 +673,7 @@ namespace Fanak
 
         private void SetStatus(string status)
         {
-            string text = "Fanak 변환기 - " + status;
+            string text = "FoxDrop - " + status;
             _tray.Text = text.Length > MaxTrayText ? text.Substring(0, MaxTrayText) : text;
         }
 

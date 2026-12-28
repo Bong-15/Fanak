@@ -163,7 +163,7 @@ namespace Fanak
         private static void Execute(IEnumerable<string> options, string title, CancellationToken cancel)
         {
             string engine = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qpdf", "qpdf.exe");
-            if (!File.Exists(engine)) throw new FileNotFoundException("PDF 엔진(qpdf)이 없습니다. Fanak 배포 폴더를 다시 확인해 주세요.");
+            if (!File.Exists(engine)) throw new FileNotFoundException("PDF 엔진(qpdf)이 없습니다. FoxDrop 배포 폴더를 다시 확인해 주세요.");
             cancel.ThrowIfCancellationRequested();
             // Arguments go through standard input: no length or quoting limits, and a password never reaches the disk.
             byte[] arguments = new UTF8Encoding(false).GetBytes(string.Join("\n", options) + "\n");

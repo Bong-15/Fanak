@@ -22,17 +22,17 @@ internal static class WindowsUpdater
             work = Path.GetFullPath(args[1]);
             if (!string.Equals(Path.GetDirectoryName(work), install.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(work).StartsWith(".fanak-update-", StringComparison.Ordinal)) throw new IOException("업데이트 작업 폴더 오류");
             UpdatePackage.RequireLocalInstall(install);
-            if (newLocal ? !UpdatePackage.CanCreateLocalInstall(install) : !File.Exists(Path.Combine(install, "Fanak.exe"))) throw new IOException("Fanak 설치 폴더를 확인할 수 없습니다.");
+            if (newLocal ? !UpdatePackage.CanCreateLocalInstall(install) : !File.Exists(Path.Combine(install, "Fanak.exe"))) throw new IOException("FoxDrop 설치 폴더를 확인할 수 없습니다.");
             var version = UpdatePackage.NormalizeVersion(args[3]);
             string stage = Path.Combine(work, "stage");
             UpdatePackage.Validate(stage, version);
-            try { using (var old = Process.GetProcessById(int.Parse(args[2]))) if (!old.WaitForExit(60000)) throw new IOException("기존 Fanak을 종료하지 못했습니다."); }
+            try { using (var old = Process.GetProcessById(int.Parse(args[2]))) if (!old.WaitForExit(60000)) throw new IOException("기존 FoxDrop을 종료하지 못했습니다."); }
             catch (ArgumentException) { }
             using (var mutex = new Mutex(false, smoke ? @"Local\Fanak.UpdateSmoke" : @"Local\Fanak.SingleInstance"))
             {
                 bool locked = false;
                 try { locked = mutex.WaitOne(15000); } catch (AbandonedMutexException) { locked = true; }
-                if (!locked) throw new IOException("Fanak을 종료한 뒤 다시 시도해 주세요.");
+                if (!locked) throw new IOException("FoxDrop을 종료한 뒤 다시 시도해 주세요.");
                 try
                 {
                     UpdatePackage.Replace(install, stage, Path.Combine(work, "backup"), () =>
@@ -58,7 +58,7 @@ internal static class WindowsUpdater
         {
             if (!smoke)
             {
-                MessageBox.Show("업데이트를 완료하지 못했습니다. 기존 Fanak을 다시 실행해 주세요.\n" + ex.Message + (work == null ? "" : "\n복구 파일: " + work), "Fanak 업데이트", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("업데이트를 완료하지 못했습니다. 기존 FoxDrop을 다시 실행해 주세요.\n" + ex.Message + (work == null ? "" : "\n복구 파일: " + work), "FoxDrop 업데이트", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else Console.Error.WriteLine(ex);
             return 1;

@@ -33,7 +33,7 @@ namespace Fanak
             {
                 var info = FileVersionInfo.GetVersionInfo(exe);
                 if (info.ProductName != "Fanak 변환기") throw new IOException("로컬 설치 폴더에 다른 프로그램이 있습니다: " + local);
-                if (UpdatePackage.NormalizeVersion(info.FileVersion) > version) throw new IOException("로컬 설치 폴더에 이미 더 최신 Fanak이 있습니다: " + local);
+                if (UpdatePackage.NormalizeVersion(info.FileVersion) > version) throw new IOException("로컬 설치 폴더에 이미 더 최신 FoxDrop이 있습니다: " + local);
             }
             else if (!UpdatePackage.CanCreateLocalInstall(local)) throw new IOException("로컬 설치 폴더에 기존 구성 요소가 있습니다: " + local);
             return local;

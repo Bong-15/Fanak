@@ -18,7 +18,7 @@ namespace Fanak
         {
             string app = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fanak.exe");
             string helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "advanced", "FanakAdvanced", "FanakAdvanced.exe");
-            if (!File.Exists(helper)) throw new FileNotFoundException("Fanak 고급 변환 구성요소가 없습니다. 전체 패키지를 다시 설치하세요.", helper);
+            if (!File.Exists(helper)) throw new FileNotFoundException("FoxDrop 고급 변환 구성요소가 없습니다. 전체 패키지를 다시 설치하세요.", helper);
             var args = new List<string> { action, source, "--windows-ocr", app };
             if (!request.TrimSignature) args.Add("--keep-canvas");
             if (request.Dpi.HasValue) { args.Add("--dpi"); args.Add(request.Dpi.Value.ToString()); }
